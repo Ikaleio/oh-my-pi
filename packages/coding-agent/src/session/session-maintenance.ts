@@ -96,6 +96,7 @@ import {
 	resolveCompactionMethodOrder,
 	resolveMethodSettings,
 	resolveSpeculationMethod,
+	snapcompactAllowsModel,
 } from "./compaction-methods";
 import {
 	assistantTurnDelivered,
@@ -131,6 +132,7 @@ import {
 	cfgCompactionEnabled,
 	cfgCompactionMethodOrder,
 	cfgContextPromotionEnabled,
+	cfgSnapcompactModels,
 	cfgSnapcompactShape,
 } from "./context-settings";
 import { resolveModelCompactionSettings } from "./model-compaction-threshold";
@@ -210,7 +212,7 @@ function isCompactionMethodUsable(
 	return candidate === "remote"
 		? canUseRemoteCompaction(model, resolveMethodSettings(settings, candidate))
 		: candidate === "snapcompact"
-			? !excludeMedia && model !== undefined && sendsImageInputOnWire(model)
+			? !excludeMedia && snapcompactAllowsModel(model, settings.snapcompactModels)
 			: candidate === "handoff"
 				? reason !== "overflow"
 				: true;
@@ -537,15 +539,15 @@ export interface SessionMaintenanceHost {
 interface ArchiveReader {
 	/** Its classifier refuses quoted reasoning ({@link snapcompact.readerIncludesThinking}). */
 	excludeThinking: boolean;
-	/** It takes no image input, so frames would reach it as placeholders. */
+	/** It takes no image input, or `snapcompact.models` excludes it, so it reads the archive as text. */
 	withoutFrames: boolean;
 	/** Both flags as one value, for caches and scan bookkeeping. */
 	key: `${boolean}:${boolean}`;
 }
 
-function archiveReader(model: Model): ArchiveReader {
+function archiveReader(model: Model, snapcompactModels: readonly string[]): ArchiveReader {
 	const excludeThinking = !snapcompact.readerIncludesThinking(model);
-	const withoutFrames = !sendsImageInputOnWire(model);
+	const withoutFrames = !snapcompactAllowsModel(model, snapcompactModels);
 	return { excludeThinking, withoutFrames, key: `${excludeThinking}:${withoutFrames}` };
 }
 
@@ -1362,7 +1364,9 @@ export class SessionMaintenance {
 					case "snapcompact":
 						return (
 							explicitSnapcompact ||
-							(!customInstructions && !options?.internalGuidance && sendsImageInputOnWire(activeModel))
+							(!customInstructions &&
+								!options?.internalGuidance &&
+								snapcompactAllowsModel(activeModel, compactionSettings.snapcompactModels))
 						);
 					case "soft":
 						return true;
@@ -4699,7 +4703,7 @@ export class SessionMaintenance {
 		// Re-rendering frames needs a vision-capable model, same gate as the
 		// snapcompact method.
 		const model = this.#model;
-		if (!model || !sendsImageInputOnWire(model)) return undefined;
+		if (!snapcompactAllowsModel(model, this.#compactionSettings.snapcompactModels)) return undefined;
 		const staleEntry = getLatestCompactionEntry(branchEntries);
 		if (!staleEntry) return undefined;
 		// Only rescue when the archive is the actual source of the overflow.
@@ -4856,7 +4860,7 @@ export class SessionMaintenance {
 	async renderArchiveForModel(activeMessages?: AgentMessage[]): Promise<void> {
 		const model = this.#model;
 		if (!model) return;
-		const reader = archiveReader(model);
+		const reader = archiveReader(model, cfgSnapcompactModels.get(this.#host.settings));
 		// The views a scan swapped in were fitted to this model's window (#viewWithoutFrames).
 		const scanKey = `${reader.key}|${model.provider}/${model.id}|${this.#archiveTextBudget(model)}`;
 		const lists = activeMessages
@@ -4911,7 +4915,7 @@ export class SessionMaintenance {
 		...lists: (readonly AgentMessage[] | undefined)[]
 	): Promise<Map<AgentMessage, AgentMessage>> {
 		const replacements = new Map<AgentMessage, AgentMessage>();
-		const reader = archiveReader(model);
+		const reader = archiveReader(model, cfgSnapcompactModels.get(this.#host.settings));
 		for (const messages of lists) {
 			for (const message of messages ?? []) {
 				if (message.role !== "compactionSummary" || replacements.has(message)) continue;
@@ -4964,7 +4968,7 @@ export class SessionMaintenance {
 		model: Model | undefined = this.#model,
 	): AgentMessage[] {
 		if (!model) return messages;
-		const reader = archiveReader(model);
+		const reader = archiveReader(model, cfgSnapcompactModels.get(this.#host.settings));
 		let read: AgentMessage[] | undefined;
 		messages.forEach((message, index) => {
 			if (message.role !== "compactionSummary") return;

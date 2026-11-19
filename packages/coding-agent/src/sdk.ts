@@ -429,6 +429,7 @@ import {
 import { cfgPlanEnabled } from "./plan-mode/settings";
 import { cfgSecretsEnabled } from "./secrets/settings";
 import {
+	cfgSnapcompactModels,
 	cfgSnapcompactShape,
 	cfgSnapcompactSystemPrompt,
 	cfgSnapcompactToolResults,
@@ -4676,6 +4677,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				},
 				get shape() {
 					return cfgSnapcompactShape.get(settings);
+				},
+				get models() {
+					return cfgSnapcompactModels.get(settings);
 				},
 			},
 			// Journal the tokens each imaged tool result keeps off the wire

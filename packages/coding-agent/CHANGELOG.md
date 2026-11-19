@@ -8,6 +8,7 @@
 - Added `serviceTiers` to custom models and `modelOverrides` in models.yml; listing `ultrafast` lets `/fast ultra` and `tier.openai: ultrafast` send `service_tier: "ultrafast"` through a gateway instead of only to first-party OpenAI
 - A per-call `model` can be a bare model id (e.g. `claude-opus-5.5:max`) when exactly one approved model carries it; an id several approved models carry fails with the exact choices instead of picking one
 - `task.perCallModelAllow` in your own settings now approves the models it lists instead of only narrowing role grants, and accepts globs such as `ikaleio/*`; a project list still only narrows
+- Added `snapcompact.models`, a list of model id prefixes (e.g. `[gpt, claude, grok, gemini]`) that limits snapcompact compaction and inline imaging to matching vision models; other models skip the method and read existing archives as text. The default `[]` keeps every vision model eligible
 
 ### Changed
 

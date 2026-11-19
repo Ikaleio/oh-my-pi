@@ -33,7 +33,7 @@ export function buildContextReportText(runtime: SlashCommandRuntime): string {
 		const snap = breakdown.snapcompact;
 		if (snap) {
 			if (!snap.visionCapable) {
-				lines.push("Snapcompact: inactive (model has no image input)");
+				lines.push("Snapcompact: inactive (no image input, or excluded by snapcompact.models)");
 			} else {
 				lines.push("Snapcompact (estimated wire savings):");
 				if (snap.systemPrompt) {

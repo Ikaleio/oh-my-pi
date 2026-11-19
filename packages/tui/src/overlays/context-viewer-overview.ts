@@ -253,7 +253,7 @@ function percentString(part: number, whole: number, fractionDigits = 1): string 
 export function contextSnapcompactLines(breakdown: ContextBreakdown): string[] {
 	const snap = breakdown.snapcompact;
 	if (!snap) return [];
-	if (!snap.visionCapable) return ["Snapcompact: inactive (model has no image input)"];
+	if (!snap.visionCapable) return ["Snapcompact: inactive (no image input, or excluded by snapcompact.models)"];
 	const lines = ["Snapcompact (estimated wire savings)"];
 	if (snap.systemPrompt) {
 		const sp = snap.systemPrompt;

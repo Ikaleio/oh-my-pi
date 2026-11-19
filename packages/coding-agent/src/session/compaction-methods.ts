@@ -101,6 +101,18 @@ export function resolveMethodSettings(
 	};
 }
 
+/**
+ * Whether snapcompact may image context for `model`: it must send image input on the wire
+ * and its id (after the last `/`) must start with one of `prefixes`, case-insensitively.
+ * Empty `prefixes` (the `snapcompact.models` default) allows every vision model.
+ */
+export function snapcompactAllowsModel(model: Model | null | undefined, prefixes: readonly string[]): model is Model {
+	if (!model || !sendsImageInputOnWire(model)) return false;
+	if (prefixes.length === 0) return true;
+	const name = model.id.slice(model.id.lastIndexOf("/") + 1).toLowerCase();
+	return prefixes.some(prefix => name.startsWith(prefix.toLowerCase()));
+}
+
 /** Whether server compaction has either a configured endpoint or an active native route. */
 export function canUseRemoteCompaction(model: Model | null | undefined, settings: EngineCompactionSettings): boolean {
 	return (
@@ -127,7 +139,7 @@ export function resolveSpeculationMethod(
 			candidate === "remote"
 				? canUseRemoteCompaction(model, resolveMethodSettings(settings, candidate))
 				: candidate === "snapcompact"
-					? !!model && sendsImageInputOnWire(model)
+					? snapcompactAllowsModel(model, settings.snapcompactModels)
 					: true;
 		if (!available) continue;
 		return candidate === "remote" || candidate === "handoff" || candidate === "soft" ? candidate : undefined;

@@ -381,7 +381,27 @@ export const cfgCompactionDropUseless = register({
 	},
 });
 
-/** Every `compaction.*` setting as one memoized snapshot (the configured compaction policy). */
+export const cfgSnapcompactModels = register({
+	id: "snapcompact.models",
+	type: "array",
+	default: EMPTY_STRING_ARRAY,
+	ui: {
+		tab: "context",
+		group: "Experimental",
+		label: "Snapcompact Models",
+		editor: "json",
+		description:
+			'Model id prefixes snapcompact may image context for (compaction archive and inline imaging), e.g. ["gpt", "claude"]. Matched case-insensitively against the id after its last "/"; [] allows every vision model.',
+	},
+	validate: raw => {
+		if (raw === undefined) return;
+		if (!Array.isArray(raw) || raw.some(entry => typeof entry !== "string" || entry.trim() === "")) {
+			throw new Error("snapcompact.models must be a list of non-empty model id prefixes");
+		}
+	},
+});
+
+/** Every `compaction.*` setting, plus the snapcompact model gate, as one memoized snapshot (the configured compaction policy). */
 export const cfgCompaction = combine({
 	enabled: cfgCompactionEnabled,
 	experimentalContextManagement: cfgCompactionExperimentalContextManagement,
@@ -402,6 +422,7 @@ export const cfgCompaction = combine({
 	idleTimeoutSeconds: cfgCompactionIdleTimeoutSeconds,
 	supersedeReads: cfgCompactionSupersedeReads,
 	dropUseless: cfgCompactionDropUseless,
+	snapcompactModels: cfgSnapcompactModels,
 });
 
 /**

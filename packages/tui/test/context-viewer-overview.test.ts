@@ -44,7 +44,7 @@ describe("contextSnapcompactLines", () => {
 
 	it("reports text-only models as inactive", () => {
 		const output = contextSnapcompactLines(breakdownWith({ visionCapable: false, savedTokens: 0 })).join("\n");
-		expect(output).toContain("Snapcompact: inactive (model has no image input)");
+		expect(output).toContain("Snapcompact: inactive (no image input, or excluded by snapcompact.models)");
 	});
 
 	it("omits the section entirely when no snapcompact setting is on", () => {

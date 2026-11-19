@@ -16,7 +16,6 @@
 
 import { Tokenizer } from "@oh-my-pi/pi-agent-core";
 import type { Context, ImageContent, Message, Model, TextContent, UserMessage } from "@oh-my-pi/pi-ai";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
 import {
 	HL_FILE_HASH_LENGTH,
 	HL_FILE_HASH_SEP,
@@ -35,6 +34,7 @@ import systemFramesNote from "../prompts/system/snapcompact-system-frames-note.m
 import systemStub from "../prompts/system/snapcompact-system-stub.md" with { type: "text" };
 import toolResultNote from "../prompts/system/snapcompact-toolresult-note.md" with { type: "text" };
 import { BRACKET_CONTEXT_ELLIPSIS } from "../tools/read-format";
+import { snapcompactAllowsModel } from "./compaction-methods";
 
 export type SnapcompactSystemPromptMode = "none" | "agents-md" | "all";
 
@@ -43,6 +43,8 @@ export interface SnapcompactInlineOptions {
 	renderToolResults: boolean;
 	/** Frame variant override; `"auto"`/omitted picks the provider's eval winner. */
 	shape?: snapcompact.ShapeVariantName | "auto";
+	/** `snapcompact.models` prefixes ({@link snapcompactAllowsModel}); empty/omitted allows every vision model. */
+	models?: readonly string[];
 }
 
 /**
@@ -576,7 +578,7 @@ function scanInlineContext(
 }
 
 export interface SnapcompactSavingsEstimate {
-	/** Frames only ship on models that accept image input. */
+	/** Frames only ship on models that accept image input and pass `snapcompact.models`. */
 	visionCapable: boolean;
 	/** Present iff system-prompt imaging is enabled. */
 	systemPrompt?: {
@@ -621,7 +623,7 @@ export function estimateInlineSavings(input: {
 	messages: readonly InlineMessageView[];
 }): SnapcompactSavingsEstimate {
 	const { options, model } = input;
-	if (!model || !sendsImageInputOnWire(model)) {
+	if (!snapcompactAllowsModel(model, options.models ?? [])) {
 		return { visionCapable: false, savedTokens: 0 };
 	}
 
@@ -751,13 +753,15 @@ export class SnapcompactInlineTransformer {
 			renderSystemPrompt: this.options.renderSystemPrompt,
 			renderToolResults: this.options.renderToolResults,
 			shape: this.options.shape,
+			models: this.options.models,
 		};
 		if (!options.renderToolResults) this.#toolCache.clear();
 		if (options.renderSystemPrompt === "none") this.#systemCache = undefined;
 		if (!options.renderToolResults && options.renderSystemPrompt === "none") return context;
 		// Vision gate: images on a text-only model, or on a wire that strips
 		// them, never reach the model — rendering would lose the content.
-		if (!sendsImageInputOnWire(model)) return context;
+		// `snapcompact.models` further limits imaging to the listed model families.
+		if (!snapcompactAllowsModel(model, options.models ?? [])) return context;
 
 		const shape = snapcompact.resolveShape(model, options.shape);
 		const shapeKey = JSON.stringify(shape);
