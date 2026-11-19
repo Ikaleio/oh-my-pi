@@ -9,6 +9,10 @@
 - A per-call `model` can be a bare model id (e.g. `claude-opus-5.5:max`) when exactly one approved model carries it; an id several approved models carry fails with the exact choices instead of picking one
 - `task.perCallModelAllow` in your own settings now approves the models it lists instead of only narrowing role grants, and accepts globs such as `ikaleio/*`; a project list still only narrows
 
+### Changed
+
+- A task spawn's `effort: "hi"` now picks `xhigh` on models that support it instead of their top level (often `max`); models without `xhigh` still get their highest level, and `max` stays reachable through an explicit `:max`
+
 ## [18.18.8] - 2026-11-11
 
 ### Changed

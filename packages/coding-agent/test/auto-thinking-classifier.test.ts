@@ -510,9 +510,9 @@ describe("auto thinking classifier helpers", () => {
 		} as Model;
 		expect(resolveTaskEffortLevel(devinModel, "hi")).toBeUndefined();
 
-		// No model at all → full canonical range.
+		// No model at all → full canonical range; `hi` stops at xhigh, below max.
 		expect(resolveTaskEffortLevel(undefined, "lo")).toBe(Effort.Minimal);
-		expect(resolveTaskEffortLevel(undefined, "hi")).toBe(Effort.Max);
+		expect(resolveTaskEffortLevel(undefined, "hi")).toBe(Effort.XHigh);
 	});
 
 	it("rejects inherited object keys as thinking selectors", () => {

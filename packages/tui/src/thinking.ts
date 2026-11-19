@@ -311,14 +311,14 @@ export function clampAutoThinkingEffort(
 /** Coarse per-spawn effort selectors accepted by the task tool. */
 export const TASK_EFFORTS = ["lo", "med", "hi"] as const;
 
-/** Coarse task-spawn effort: the lowest, middle, or highest thinking level the target model supports. */
+/** Coarse task-spawn effort: the lowest, middle, or high-end thinking level the target model supports. */
 export type TaskEffort = (typeof TASK_EFFORTS)[number];
 
 /**
  * Maps a coarse task effort onto the model's supported thinking range:
- * `lo` = lowest supported level, `hi` = highest (whatever the model tops out
- * at — high, xhigh, or max), `med` = the middle (lower of the two middles for
- * an even-sized range). Without a model, maps over the full canonical range.
+ * `lo` = lowest supported level, `hi` = `xhigh` when supported, otherwise the
+ * highest (high or max), `med` = the middle (lower of the two middles for an
+ * even-sized range). Without a model, maps over the full canonical range.
  * Returns `undefined` when the model has no controllable effort surface, so
  * callers fall back to their default selector (e.g. `auto`). Throws when the
  * configured ceiling is below the model's lowest supported effort.
@@ -339,7 +339,8 @@ export function resolveTaskEffortLevel(
 			resolved = supported[(supported.length - 1) >> 1];
 			break;
 		case "hi":
-			resolved = supported[supported.length - 1];
+			// `max` above `xhigh` is reserved for an explicit `:max` selection.
+			resolved = supported.includes(Effort.XHigh) ? Effort.XHigh : supported[supported.length - 1];
 			break;
 	}
 	if (maxEffort === undefined) return resolved;
