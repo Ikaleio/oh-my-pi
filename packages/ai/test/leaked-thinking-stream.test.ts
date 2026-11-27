@@ -1052,24 +1052,29 @@ describe("leaked thinking healing through stream()", () => {
 		expect(texts(result).join("").trim()).toBe("The answer is 4.");
 	});
 
-	it("leaves a leaked fence intact for the official Anthropic API", async () => {
-		// Official first-party endpoints return structured thinking and are exempt
-		// from the central healer, so a leaked fence must stay verbatim visible text.
-		const result = await stream(anthropicModel(), context, {
-			apiKey: "test",
-			fetch: anthropicLeakFetch(leaked),
-		}).result();
+	it("leaves a fence intact for Claude on the official API and behind a gateway", async () => {
+		// Claude's reasoning is always a structured block, so a fence in its
+		// visible text is content it wrote, whichever host relays it.
+		for (const model of [
+			anthropicModel(),
+			anthropicModel({ provider: "relay", baseUrl: "https://relay.example.test" }),
+		]) {
+			const result = await stream(model, context, {
+				apiKey: "test",
+				fetch: anthropicLeakFetch(leaked),
+			}).result();
 
-		expect(result.content.map(b => b.type)).toEqual(["text"]);
-		expect(thinks(result)).toHaveLength(0);
-		expect(texts(result).join("")).toBe(leaked);
+			expect(result.content.map(b => b.type)).toEqual(["text"]);
+			expect(thinks(result)).toHaveLength(0);
+			expect(texts(result).join("")).toBe(leaked);
+		}
 	});
 
-	it("splits a leaked fence for a non-official anthropic-messages endpoint", async () => {
-		// A third-party gateway reusing the anthropic-messages wire format may leak,
-		// so the central wrapper still heals when the endpoint is not official.
+	it("splits a leaked fence for an inline-reasoning model on anthropic-messages", async () => {
+		// GLM's chat template reasons inline, so a host serving it over the
+		// anthropic-messages wire format may leak and the central wrapper heals.
 		const result = await stream(
-			anthropicModel({ provider: "zai", baseUrl: "https://api.z.ai/api/anthropic" }),
+			anthropicModel({ id: "glm-4.6", name: "GLM 4.6", provider: "zai", baseUrl: "https://api.z.ai/api/anthropic" }),
 			context,
 			{
 				apiKey: "test",
@@ -1085,9 +1090,9 @@ describe("leaked thinking healing through stream()", () => {
 		expect(texts(result).join("").trim()).toBe("Final answer.");
 	});
 
-	it("preserves thinking bytes from content_block_start through a non-official endpoint", async () => {
+	it("preserves thinking bytes from content_block_start through the healing wrapper", async () => {
 		const result = await stream(
-			anthropicModel({ provider: "zai", baseUrl: "https://api.z.ai/api/anthropic" }),
+			anthropicModel({ id: "glm-4.6", name: "GLM 4.6", provider: "zai", baseUrl: "https://api.z.ai/api/anthropic" }),
 			context,
 			{
 				apiKey: "test",

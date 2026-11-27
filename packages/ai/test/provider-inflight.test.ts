@@ -275,8 +275,8 @@ describe("provider in-flight request limits", () => {
 		await Bun.sleep(150);
 		releaseTail.resolve();
 		const [first, second] = await Promise.all([firstResult, secondResult]);
-		expect(first.content).toEqual([{ type: "text", text: "first" }]);
-		expect(second.content).toEqual([{ type: "text", text: "second" }]);
+		expect(first.content).toMatchObject([{ type: "text", text: "first" }]);
+		expect(second.content).toMatchObject([{ type: "text", text: "second" }]);
 		expect(overlapped).toBe(false);
 	}, 10_000);
 

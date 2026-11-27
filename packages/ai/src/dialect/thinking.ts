@@ -33,21 +33,44 @@ const TAGS: readonly Tag[] = [
 	{ open: "<|start|>assistant<|channel|>analysis<|message|>", close: "<|end|>" }, // harmony analysis (rendered)
 	{ open: "<|channel|>analysis<|message|>", close: "<|end|>" }, // harmony analysis (bare leak)
 ];
-const OPENS = TAGS.map(tag => tag.open);
-const IMPLIED_OPEN_TAGS = TAGS.filter(tag => tag.impliedOpen);
-const IMPLIED_OPEN_DELIMITERS = [...OPENS, ...IMPLIED_OPEN_TAGS.map(tag => tag.close)];
-/** A hold needs the buffer tail to be a proper prefix of some delimiter, so it must be shorter than this. */
-const MAX_DELIMITER_LENGTH = Math.max(...IMPLIED_OPEN_DELIMITERS.map(delimiter => delimiter.length));
 const BACKTICK = 0x60;
-const BOUNDARY_LEAD_CODES = [...IMPLIED_OPEN_DELIMITERS.map(delimiter => delimiter.charCodeAt(0)), BACKTICK];
-/**
- * `1` at the char code of every character a {@link scanVisible} boundary can
- * start on: the first character of any delimiter (a tag open, an implied close,
- * or a partial of either) and the backtick. Every other character — including
- * any code past the table — is skipped without comparing.
- */
-const BOUNDARY_LEAD = new Uint8Array(Math.max(...BOUNDARY_LEAD_CODES) + 1);
-for (const code of BOUNDARY_LEAD_CODES) BOUNDARY_LEAD[code] = 1;
+
+/** Lookup tables {@link scanVisible} needs for one set of recognized tags. */
+type TagSet = {
+	readonly tags: readonly Tag[];
+	readonly opens: readonly string[];
+	readonly impliedOpenTags: readonly Tag[];
+	readonly impliedOpenDelimiters: readonly string[];
+	/** A hold needs the buffer tail to be a proper prefix of some delimiter, so it must be shorter than this. */
+	readonly maxDelimiterLength: number;
+	/**
+	 * `1` at the char code of every character a {@link scanVisible} boundary can
+	 * start on: the first character of any delimiter (a tag open, an implied close,
+	 * or a partial of either) and the backtick. Every other character — including
+	 * any code past the table — is skipped without comparing.
+	 */
+	readonly boundaryLead: Uint8Array;
+};
+
+function buildTagSet(tags: readonly Tag[]): TagSet {
+	const opens = tags.map(tag => tag.open);
+	const impliedOpenTags = tags.filter(tag => tag.impliedOpen);
+	const impliedOpenDelimiters = [...opens, ...impliedOpenTags.map(tag => tag.close)];
+	const leadCodes = [...impliedOpenDelimiters.map(delimiter => delimiter.charCodeAt(0)), BACKTICK];
+	const boundaryLead = new Uint8Array(Math.max(...leadCodes) + 1);
+	for (const code of leadCodes) boundaryLead[code] = 1;
+	return {
+		tags,
+		opens,
+		impliedOpenTags,
+		impliedOpenDelimiters,
+		maxDelimiterLength: Math.max(...impliedOpenDelimiters.map(delimiter => delimiter.length)),
+		boundaryLead,
+	};
+}
+
+const ALL_TAGS = buildTagSet(TAGS);
+const FENCE_TAGS = buildTagSet(TAGS.filter(tag => tag.fenced));
 
 export interface ThinkingInbandScannerOptions {
 	/**
@@ -56,10 +79,16 @@ export interface ThinkingInbandScannerOptions {
 	 * consumer that owns the whole message can reclassify the text before it.
 	 */
 	readonly impliedOpen?: boolean;
+	/**
+	 * Recognize only the ` ```thinking ` fence, for a model whose reasoning is
+	 * otherwise structured (Gemini); `<think>` and every other tag stay visible text.
+	 */
+	readonly fencedOnly?: boolean;
 }
 
 export class ThinkingInbandScanner implements InbandScanner {
 	readonly #impliedOpen: boolean;
+	readonly #tags: TagSet;
 	#buffer = "";
 	#closeTag = "";
 	#thinking = "";
@@ -78,6 +107,7 @@ export class ThinkingInbandScanner implements InbandScanner {
 
 	constructor(options: ThinkingInbandScannerOptions = {}) {
 		this.#impliedOpen = options.impliedOpen === true;
+		this.#tags = options.fencedOnly === true ? FENCE_TAGS : ALL_TAGS;
 	}
 
 	feed(text: string): InbandScanEvent[] {
@@ -138,7 +168,7 @@ export class ThinkingInbandScanner implements InbandScanner {
 				break;
 			}
 
-			const hit = scanVisible(this.#buffer, final, this.#impliedOpen);
+			const hit = scanVisible(this.#buffer, final, this.#impliedOpen, this.#tags);
 			if (hit.kind === "none") {
 				this.#emitText(this.#buffer, events);
 				this.#buffer = "";
@@ -250,18 +280,19 @@ type VisibleHit =
  * healed instead of being read as a code fence. Backtick runs enter code mode so
  * a literal `<think>` inside inline code or a fenced block stays visible text.
  */
-function scanVisible(buffer: string, final: boolean, impliedOpen: boolean): VisibleHit {
-	const delimiters = impliedOpen ? IMPLIED_OPEN_DELIMITERS : OPENS;
+function scanVisible(buffer: string, final: boolean, impliedOpen: boolean, tagSet: TagSet): VisibleHit {
+	const delimiters = impliedOpen ? tagSet.impliedOpenDelimiters : tagSet.opens;
 	// Only the tail can be a proper prefix of a delimiter.
-	const holdFrom = final ? buffer.length : buffer.length - MAX_DELIMITER_LENGTH + 1;
+	const holdFrom = final ? buffer.length : buffer.length - tagSet.maxDelimiterLength + 1;
+	const boundaryLead = tagSet.boundaryLead;
 	for (let i = 0; i < buffer.length; i++) {
 		const code = buffer.charCodeAt(i);
-		if (code >= BOUNDARY_LEAD.length || BOUNDARY_LEAD[code] === 0) continue;
-		for (const tag of TAGS) {
+		if (code >= boundaryLead.length || boundaryLead[code] === 0) continue;
+		for (const tag of tagSet.tags) {
 			if (buffer.startsWith(tag.open, i)) return { kind: "tag", index: i, tag };
 		}
 		if (impliedOpen) {
-			for (const tag of IMPLIED_OPEN_TAGS) {
+			for (const tag of tagSet.impliedOpenTags) {
 				if (buffer.startsWith(tag.close, i)) return { kind: "impliedClose", index: i, tag };
 			}
 		}

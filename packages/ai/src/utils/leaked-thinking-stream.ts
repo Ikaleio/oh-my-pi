@@ -77,10 +77,14 @@ function adoptThinkingState(target: ThinkingContent, source: ThinkingContent | u
 
 /**
  * Wrap a provider stream so leaked reasoning fences are healed into thinking
- * blocks live, for every provider. Returns a new stream that re-projects the
- * inner one; the inner stream is fully consumed.
+ * blocks live. Returns a new stream that re-projects the inner one; the inner
+ * stream is fully consumed. `fencedOnly` limits healing to the ` ```thinking `
+ * fence (the scanner's `fencedOnly` option).
  */
-export function wrapLeakedThinkingStream(inner: AssistantMessageEventStream): AssistantMessageEventStream {
+export function wrapLeakedThinkingStream(
+	inner: AssistantMessageEventStream,
+	fencedOnly = false,
+): AssistantMessageEventStream {
 	const out = new AssistantMessageEventStream();
 	void (async () => {
 		try {
@@ -89,10 +93,10 @@ export function wrapLeakedThinkingStream(inner: AssistantMessageEventStream): As
 				if ("partial" in event) projector?.sync(event.partial);
 				switch (event.type) {
 					case "start":
-						projector = new LeakedThinkingProjector(out, event.partial);
+						projector = new LeakedThinkingProjector(out, fencedOnly, event.partial);
 						break;
 					case "text_delta": {
-						projector ??= new LeakedThinkingProjector(out, event.partial);
+						projector ??= new LeakedThinkingProjector(out, fencedOnly, event.partial);
 						const block = event.partial.content[event.contentIndex];
 						projector.text(
 							event.contentIndex,
@@ -107,7 +111,7 @@ export function wrapLeakedThinkingStream(inner: AssistantMessageEventStream): As
 						break;
 					}
 					case "thinking_delta": {
-						projector ??= new LeakedThinkingProjector(out, event.partial);
+						projector ??= new LeakedThinkingProjector(out, fencedOnly, event.partial);
 						const block = event.partial.content[event.contentIndex];
 						projector.thinking(event.contentIndex, event.delta, block?.type === "thinking" ? block : undefined);
 						break;
@@ -118,11 +122,11 @@ export function wrapLeakedThinkingStream(inner: AssistantMessageEventStream): As
 						break;
 					}
 					case "image_end":
-						projector ??= new LeakedThinkingProjector(out, event.partial);
+						projector ??= new LeakedThinkingProjector(out, fencedOnly, event.partial);
 						projector.image(event.contentIndex, event.content);
 						break;
 					case "toolcall_start": {
-						projector ??= new LeakedThinkingProjector(out, event.partial);
+						projector ??= new LeakedThinkingProjector(out, fencedOnly, event.partial);
 						const block = event.partial.content[event.contentIndex];
 						projector.toolStart(event.contentIndex, block?.type === "toolCall" ? block : undefined);
 						break;
@@ -136,7 +140,7 @@ export function wrapLeakedThinkingStream(inner: AssistantMessageEventStream): As
 						projector?.toolEnd(event.contentIndex, event.toolCall);
 						break;
 					case "done": {
-						projector ??= new LeakedThinkingProjector(out, event.message);
+						projector ??= new LeakedThinkingProjector(out, fencedOnly, event.message);
 						const content = projector.finish(event.message);
 						out.push({ type: "done", reason: event.reason, message: { ...event.message, content } });
 						return;
@@ -152,7 +156,7 @@ export function wrapLeakedThinkingStream(inner: AssistantMessageEventStream): As
 							out.push({ type: "error", reason: event.reason, error: event.error });
 							return;
 						}
-						projector ??= new LeakedThinkingProjector(out, event.error);
+						projector ??= new LeakedThinkingProjector(out, fencedOnly, event.error);
 						const content = projector.finish(event.error);
 						out.push({ type: "error", reason: event.reason, error: { ...event.error, content } });
 						return;
@@ -165,7 +169,7 @@ export function wrapLeakedThinkingStream(inner: AssistantMessageEventStream): As
 			// Inner ended via end(result) without a terminal event.
 			if (!out.done) {
 				const result = await inner.result();
-				projector ??= new LeakedThinkingProjector(out, result);
+				projector ??= new LeakedThinkingProjector(out, fencedOnly, result);
 				const content = projector.finish(result);
 				out.end({ ...result, content });
 			}
@@ -186,7 +190,7 @@ type AnchoredContent = { block: ProjectedContent; sourceIndex: number; order: nu
  */
 class LeakedThinkingProjector {
 	readonly #out: AssistantMessageEventStream;
-	readonly #healer = new ThinkingInbandScanner({ impliedOpen: true });
+	readonly #healer: ThinkingInbandScanner;
 	#partial: AssistantMessage;
 	#text: OpenBlock;
 	#thinking: OpenBlock;
@@ -207,8 +211,9 @@ class LeakedThinkingProjector {
 	/** Native thinking blocks whose projected `thinking_end` awaits the source end event. */
 	#pendingThinkingEnds = new Set<number>();
 
-	constructor(out: AssistantMessageEventStream, seed: AssistantMessage) {
+	constructor(out: AssistantMessageEventStream, fencedOnly: boolean, seed: AssistantMessage) {
 		this.#out = out;
+		this.#healer = new ThinkingInbandScanner({ impliedOpen: true, fencedOnly });
 		this.#partial = { ...seed, content: [] };
 		this.#out.push({ type: "start", partial: this.#partial });
 	}

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `compat.supportsTextVerbosity` for `openai-responses` models, so gateways that accept `text.verbosity` can receive the `textVerbosity` setting. When unset, it falls back to the official-endpoint default as before.
+
+### Fixed
+
+- Leaked-thinking healing now depends on the model's class, not only on whether the endpoint is official. Claude and GPT output is never rescanned, on any host. Gemini only has its ```` ```thinking ```` fence healed. Before this, third-party gateways turned literal `<think>` / `</think>` strings in visible text (code, tool calls the model wrote out as text) into thinking blocks.
+- OpenAI-compatible relays serving Claude or Gemini now use the Anthropic or Google service-tier family instead of having none. A Gemini model behind a relay gets `flex`/`priority` sent as `service_tier`. A Claude model behind a relay gets no tier, because Anthropic rejects `service_tier` values other than auto/standard_only.
+
 ## [19.0.0] - 2026-11-18
 
 ### Added

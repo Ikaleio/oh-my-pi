@@ -17,6 +17,7 @@
  */
 import { Effort, THINKING_EFFORTS } from "../effort";
 import { hostMatchesUrl, modelMatchesHost } from "../hosts";
+import { leakedReasoningIdioms } from "../identity/dialect";
 import type {
 	Api,
 	CatalogPolicyInputs,
@@ -619,11 +620,11 @@ function detectPromptCacheSessionHeader(
 }
 
 /**
- * Default leaked-markup healer. Kimi/DeepSeek dedicated grammars are keyed on
- * identity class; official OpenAI heals nothing; everything else defaults to
- * the generic `thinking` healer. DSML is DeepSeek's own tool-call grammar, so
- * every host serving a DeepSeek model gets it — gateways, local backends, and
- * custom providers alike.
+ * Default leaked-markup healer, keyed on the model's identity class on every
+ * host — gateways, local backends, and custom providers alike. Kimi/DeepSeek
+ * get their dedicated grammars (DSML is DeepSeek's own tool-call grammar);
+ * classes that leak no reasoning idiom, and the official OpenAI endpoint, heal
+ * nothing; everything else defaults to the generic `thinking` healer.
  */
 function detectStreamMarkupHealing(
 	provider: string,
@@ -635,7 +636,10 @@ function detectStreamMarkupHealing(
 	const isKimiK2 = facts.is("kimi") && facts.identity.family?.startsWith("k2") === true;
 	if (provider === "kimi-code" || provider === "moonshot" || isKimiK2) return "kimi";
 	if (facts.is("deepseek")) return "dsml";
-	if (isOfficialOpenAIEndpoint(provider, baseUrl)) return undefined;
+	// The official endpoint serves only its own structured-reasoning models, including unclassified codenames.
+	if (leakedReasoningIdioms(facts.identity.class) === "none" || isOfficialOpenAIEndpoint(provider, baseUrl)) {
+		return undefined;
+	}
 	return "thinking";
 }
 
@@ -764,6 +768,7 @@ function resolveOpenAIResponsesPolicy(
 			hostMatchesUrl(baseUrl, "openaiCodex"),
 		supportsReasoningSummary: !isXaiHost,
 		statefulResponses: undefined,
+		supportsTextVerbosity: undefined,
 		supportsAllTurnsReasoningContext: false,
 		supportsConfigurationUpdate: false,
 		supportsSteering: false,
@@ -889,6 +894,7 @@ function pickResponsesOnly(compat: ResolvedOpenAIResponsesCompat): ResponsesOnly
 		requiresReasoningOffJuiceInstruction: compat.requiresReasoningOffJuiceInstruction,
 		supportsReasoningSummary: compat.supportsReasoningSummary,
 		statefulResponses: compat.statefulResponses,
+		supportsTextVerbosity: compat.supportsTextVerbosity,
 		isVercelGatewayHost: compat.isVercelGatewayHost,
 	} satisfies ResponsesOnlyCompat;
 }

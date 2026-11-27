@@ -4,6 +4,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
 import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { leakedReasoningIdioms } from "@oh-my-pi/pi-catalog/identity";
 import {
 	isVertexAnthropicRawPredictUrl,
 	isVertexExpressOpenAIUrl,
@@ -104,12 +105,17 @@ function isGoogleVertexAuthenticatedModel(model: Model<Api>): boolean {
 }
 
 /**
- * Apply live leaked-thinking healing unless the request reaches the model's official endpoint
- * ({@link reachesOfficialEndpoint}): official Anthropic / OpenAI / Codex endpoints return structured
- * thinking blocks and never leak reasoning idioms into the visible text channel.
+ * Apply live leaked-thinking healing for the reasoning idioms the model's class can leak
+ * ({@link leakedReasoningIdioms}). The decision follows the model, not the endpoint: a gateway relaying
+ * Claude, GPT, or Gemini passes the same structured reasoning through, and healing idioms the model never
+ * leaks would only turn literal `<think>` / thinking fences it wrote into thinking blocks.
  */
 function healLeakedThinking(model: Model<Api>, inner: AssistantMessageEventStream): AssistantMessageEventStream {
-	return reachesOfficialEndpoint(model) ? inner : wrapLeakedThinkingStream(inner);
+	// Hand-built custom-API models may skip `buildModel`; treat them as unclassified.
+	const idioms = leakedReasoningIdioms(model.identity?.class ?? "unknown");
+	// Official endpoints serve only their own structured-reasoning models, including unclassified codenames.
+	if (idioms === "none" || reachesOfficialEndpoint(model)) return inner;
+	return wrapLeakedThinkingStream(inner, idioms === "fence");
 }
 
 type ProviderInFlightLease = {
@@ -684,8 +690,8 @@ function withProviderInFlightLimit<
 ): AssistantMessageEventStream {
 	// Leaked-thinking healing folds in here — the one shared provider-dispatch
 	// chokepoint — so the loop guard (which wraps this) sees healed events and all
-	// provider exits are covered by one wrap. Official first-party providers are
-	// exempt (see `healLeakedThinking`); healing is otherwise idempotent.
+	// provider exits are covered by one wrap. Model classes that leak no reasoning
+	// idiom are exempt (see `healLeakedThinking`); healing is otherwise idempotent.
 	const limit = resolveProviderInFlightLimit(model.provider, options);
 	if (limit === undefined) {
 		options?.beforeDispatch?.();

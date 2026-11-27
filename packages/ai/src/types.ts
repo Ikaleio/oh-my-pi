@@ -181,38 +181,41 @@ function excludesInferredOpenAIServiceTier(provider: Provider | undefined): bool
 	return provider === "fireworks" || provider === "github-copilot";
 }
 
+function isOpenAIServiceTierRelay(model: ServiceTierModel): boolean {
+	return !excludesInferredOpenAIServiceTier(model.provider) && isOpenAIServiceTierApi(model.api);
+}
+
 function isOpenAIServiceTierModel(model: ServiceTierModel): boolean {
-	return (
-		!excludesInferredOpenAIServiceTier(model.provider) &&
-		isOpenAIServiceTierApi(model.api) &&
-		model.identity.class === "openai"
-	);
+	return isOpenAIServiceTierRelay(model) && model.identity.class === "openai";
 }
 
 /**
  * Classify a model into the service-tier family whose knob governs it, or
  * `undefined` when the model exposes no serving-priority control.
  *
- * OpenRouter models are classified by id namespace (`anthropic/`, `google/`,
- * `openai/`); Claude on Bedrock/Vertex (api `anthropic-messages`) is the
- * anthropic family even though its provider is `amazon-bedrock`/`google-vertex`.
- * Custom OpenAI-compatible relays that serve OpenAI model ids are OpenAI family
- * too unless the provider owns a separate tier control (Fireworks) or rejects
- * OpenAI's service-tier field (GitHub Copilot).
+ * Claude on Bedrock/Vertex (api `anthropic-messages`) is the anthropic family
+ * even though its provider is `amazon-bedrock`/`google-vertex`. OpenRouter and
+ * custom OpenAI-compatible relays are classified by the model they serve
+ * (OpenRouter by id namespace: `anthropic/`, `google/`, `openai/`), unless the
+ * provider owns a separate tier control (Fireworks) or rejects OpenAI's
+ * service-tier field (GitHub Copilot).
  */
 export function serviceTierFamily(model: ServiceTierModel): ServiceTierFamily | undefined {
 	const provider = model.provider;
-	if (provider === "openrouter") {
-		if (model.identity.class === "anthropic") return "anthropic";
-		if (model.identity.class === "gemini") return "google";
-		if (model.identity.class === "openai") return "openai";
-		return undefined;
-	}
 	if (provider === "openai" || provider === "openai-codex") return "openai";
 	if (model.api === "anthropic-messages") return "anthropic";
 	if (provider === "google" || provider === "google-vertex") return "google";
-	if (isOpenAIServiceTierModel(model)) return "openai";
-	return undefined;
+	if (provider !== "openrouter" && !isOpenAIServiceTierRelay(model)) return undefined;
+	switch (model.identity.class) {
+		case "anthropic":
+			return "anthropic";
+		case "gemini":
+			return "google";
+		case "openai":
+			return "openai";
+		default:
+			return undefined;
+	}
 }
 
 /**
@@ -234,9 +237,9 @@ export function resolveModelServiceTier(
  * omitting `service_tier` is identical to requesting `auto`, and the Codex
  * (ChatGPT OAuth) endpoint rejects an explicit `auto` outright. OpenAI /
  * OpenAI-Codex accept every other {@link ServiceTier}; Google (Gemini API +
- * Vertex) and OpenRouter accept `flex`/`priority`; Fireworks Serverless
- * realizes only its Priority serving path. Anthropic is absent because it
- * realizes `priority` via `speed: "fast"`.
+ * Vertex), OpenRouter, and OpenAI-compatible relays serving Gemini accept
+ * `flex`/`priority`; Fireworks Serverless realizes only its Priority serving
+ * path. Anthropic is absent because it realizes `priority` via `speed: "fast"`.
  *
  * Codex-backend models (`openai-codex-responses`): `ultrafast` is sent only
  * when the model's discovered `service_tiers` lists it. `priority`/`scale`
@@ -277,6 +280,12 @@ export function shouldSendServiceTier(
 		return serviceTier === "flex" || serviceTier === "scale" || serviceTier === "priority";
 	}
 	if (typeof target !== "string" && target && isOpenAIServiceTierModel(target)) return true;
+	// A relay serving Gemini forwards OpenAI's `service_tier` as Gemini's `serviceTier` (flex/priority).
+	// Claude behind a relay gets nothing: Anthropic's `service_tier` accepts only auto/standard_only, and
+	// its priority is `speed: "fast"`, which no OpenAI-wire field carries.
+	if (typeof target !== "string" && target && isOpenAIServiceTierRelay(target) && target.identity.class === "gemini") {
+		return serviceTier === "flex" || serviceTier === "priority";
+	}
 	if (provider === "google") {
 		return serviceTier === "flex" || serviceTier === "priority";
 	}

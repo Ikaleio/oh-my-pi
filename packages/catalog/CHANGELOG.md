@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `leakedReasoningIdioms(modelClass)`, which reports which reasoning markup a model class can leak into visible text (`none` for Claude/GPT, `fence` for Gemini, `all` otherwise).
+- Added the `supports-text-verbosity` compat axis (`supportsTextVerbosity`) for OpenAI Responses models.
+
+### Fixed
+
+- Claude- and GPT-class models behind third-party gateways no longer get the generic `thinking` default for `streamMarkupHealingPattern`. The official OpenAI endpoint stays exempt, and the bundled catalog is re-baked to match.
+
 ## [19.0.0] - 2026-11-18
 
 ### Added

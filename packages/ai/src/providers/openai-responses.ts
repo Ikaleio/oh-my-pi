@@ -1930,7 +1930,7 @@ export function buildParams(
 	});
 
 	applyCommonResponsesSamplingParams(params, { ...options, maxTokens: outputToken?.value }, model);
-	if (options?.textVerbosity && model.compat.officialEndpoint) {
+	if (options?.textVerbosity && (model.compat.supportsTextVerbosity ?? model.compat.officialEndpoint)) {
 		params.text = { ...params.text, verbosity: options.textVerbosity };
 	}
 	// TODO: openai responses has no top-level `stop`/`stop_sequences`; surface via reasoning.stop?

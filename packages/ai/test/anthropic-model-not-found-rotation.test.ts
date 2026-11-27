@@ -136,7 +136,7 @@ describe("Anthropic OAuth model-not-found credential rotation", () => {
 			index === 0 ? rejection(modelNotFoundBody(request.body.model)) : undefined,
 		);
 		expect(result.stopReason).toBe("stop");
-		expect(result.content).toEqual([{ type: "text", text: "ok" }]);
+		expect(result.content).toMatchObject([{ type: "text", text: "ok" }]);
 		expect(bearers()).toEqual([`Bearer ${TOKENS[0]}`, `Bearer ${TOKENS[1]}`]);
 		expect(blocks(0)).toEqual([`model-policy:${MODEL_ID}`]);
 		expect(blocks(1)).toEqual([]);

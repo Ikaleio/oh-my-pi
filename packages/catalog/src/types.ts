@@ -538,6 +538,8 @@ export interface OpenAICompat {
 	supportsReasoningSummary?: boolean;
 	/** Whether to chain OpenAI Responses turns using stored response ids. Unset uses the official-endpoint default; env and call options take precedence. */
 	statefulResponses?: boolean;
+	/** Whether Responses requests may carry `text.verbosity`. Unset uses the official-endpoint default. */
+	supportsTextVerbosity?: boolean;
 	/**
 	 * Whether the endpoint accepts explicit sampling parameters (`temperature`,
 	 * `top_p`, `top_k`, `min_p`, penalties). OpenAI proprietary reasoning models
@@ -1051,6 +1053,7 @@ export type ResolvedOpenAICompat = ResolvedOpenAISharedCompat &
 			| "supportsReasoningParams"
 			| "supportsReasoningSummary"
 			| "statefulResponses"
+			| "supportsTextVerbosity"
 			| "supportsSamplingParams"
 			| "supportsPenaltyAndStopParams"
 			| "thinkingFormat"
@@ -1165,6 +1168,8 @@ export interface ResolvedOpenAIResponsesCompat extends ResolvedOpenAISharedCompa
 	supportsReasoningSummary: boolean;
 	/** Optional chaining override; unset falls back to officialEndpoint at request time. */
 	statefulResponses?: boolean;
+	/** Optional `text.verbosity` override; unset falls back to officialEndpoint at request time. */
+	supportsTextVerbosity?: boolean;
 	/**
 	 * Whether the host can store Responses results server-side (`store: true`).
 	 * Rule-owned: hosts that keep generating after a client disconnect so a

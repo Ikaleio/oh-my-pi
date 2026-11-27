@@ -920,23 +920,18 @@ describe("openai-completions wire-quirk compat detection", () => {
 		expect(native.replayReasoningContent).toBe(true);
 	});
 
-	it("disables the leaked-markup healer for the official OpenAI endpoint only", () => {
-		// Official OpenAI returns structured reasoning and never leaks fences, so
-		// the provider-local healer stays off; every other OpenAI-compatible host
-		// keeps the default "thinking" healer, and Kimi/DSML keep their grammars.
-		expect(
-			resolveModelPolicy(completionsSpec({ provider: "openai", baseUrl: "https://api.openai.com/v1" })).compat
-				.streamMarkupHealingPattern,
-		).toBeUndefined();
-		expect(
-			resolveModelPolicy(completionsSpec({ provider: "openrouter", baseUrl: "https://openrouter.ai/api/v1" })).compat
-				.streamMarkupHealingPattern,
-		).toBe("thinking");
-		// A lookalike host under the openai provider id is NOT the official endpoint.
-		expect(
-			resolveModelPolicy(completionsSpec({ provider: "openai", baseUrl: "https://api.openai.com.evil/v1" })).compat
-				.streamMarkupHealingPattern,
-		).toBe("thinking");
+	it("keys the leaked-markup healer on model class, not host", () => {
+		// Claude and GPT reason in a structured channel on every host, so no healer
+		// runs for them, official endpoint or gateway alike; Gemini (which can leak
+		// its thinking fence) and inline-reasoning classes keep the default
+		// "thinking" healer, and Kimi/DSML keep their grammars.
+		const pattern = (provider: string, id: string, baseUrl: string) =>
+			resolveModelPolicy(completionsSpec({ provider, id, baseUrl })).compat.streamMarkupHealingPattern;
+		expect(pattern("openai", "gpt-5", "https://api.openai.com/v1")).toBeUndefined();
+		expect(pattern("my-gateway", "gpt-5", "https://gateway.example.com/v1")).toBeUndefined();
+		expect(pattern("openrouter", "anthropic/claude-sonnet-4.5", "https://openrouter.ai/api/v1")).toBeUndefined();
+		expect(pattern("openrouter", "google/gemini-3.5-flash", "https://openrouter.ai/api/v1")).toBe("thinking");
+		expect(pattern("openrouter", "qwen/qwen3-coder", "https://openrouter.ai/api/v1")).toBe("thinking");
 		expect(
 			resolveModelPolicy(
 				completionsSpec({ provider: "moonshot", id: "kimi-k2", baseUrl: "https://api.moonshot.ai/v1" }),
