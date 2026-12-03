@@ -25,7 +25,8 @@ const dest = path.resolve(destIndex === -1 ? path.join(home, ".local", "bin", "o
 const target = `${process.platform}-${process.arch}`;
 const built = path.join(repoRoot, "packages", "coding-agent", "binaries", `omp-${target}`);
 const backupDir = path.join(home, ".omp", "omp-binary-backups");
-const zshCompletions = path.join(process.env.ZSH_CUSTOM ?? path.join(home, ".oh-my-zsh", "custom"), "completions");
+const omz = process.env.ZSH ?? path.join(home, ".oh-my-zsh");
+const zshCompletions = path.join(process.env.ZSH_CUSTOM ?? path.join(omz, "custom"), "completions");
 
 $.cwd(repoRoot);
 
@@ -69,7 +70,9 @@ await fs.chmod(staged, 0o755);
 await fs.rename(staged, dest);
 console.log(`install-local: installed omp ${newVersion} at ${dest}`);
 
-if (await fs.exists(zshCompletions)) {
+// oh-my-zsh puts $ZSH_CUSTOM/completions on fpath whether or not it exists yet.
+if (await fs.exists(omz)) {
+	await fs.mkdir(zshCompletions, { recursive: true });
 	await Bun.write(path.join(zshCompletions, "_omp"), await $`${dest} completions zsh`.text());
 }
 await $`${dest} browser-relay sync`.nothrow();
