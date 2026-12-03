@@ -242,7 +242,7 @@ describe("runSubprocess parent-discovery pass-through (issue #2190)", () => {
 
 		// The ceiling rides into the session so retry-fallback recovery can re-clamp after model swaps.
 		expect(await resolve(sol(), "", { effort: "hi" }, "low")).toEqual([ThinkingLevel.Low, Effort.Low]);
-		expect((await resolve(sol(), "", { effort: "hi" }))[0]).toBe(ThinkingLevel.Max);
+		expect((await resolve(sol(), "", { effort: "hi" }))[0]).toBe(ThinkingLevel.XHigh);
 		expect((await resolve(sonnet(), ":high", { thinkingLevel: ThinkingLevel.Low }))[0]).toBe(ThinkingLevel.High);
 		expect((await resolve(sonnet(), "", { thinkingLevel: ThinkingLevel.Low }))[0]).toBe(ThinkingLevel.Low);
 	});
