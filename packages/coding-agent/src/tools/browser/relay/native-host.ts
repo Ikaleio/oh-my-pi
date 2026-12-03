@@ -21,6 +21,7 @@ import { type RelayServer, startRelayServer } from "./server";
 import { serveRelayLink } from "./native-relay";
 import { resolveSessionCwd } from "./panel-sessions";
 import type { FromNativeHost, ToNativeHost } from "./protocol";
+import { relayToken } from "./token";
 
 /** Largest encoded frame the host writes; under Chrome's 1 MiB host→extension cap with headroom. */
 export const NATIVE_FRAME_LIMIT = 900 * 1024;
@@ -46,14 +47,20 @@ export interface RpcChild {
 	kill(signal: NodeJS.Signals): void;
 }
 
+/** The private relay a chat's child drives its browser through. */
+export interface PanelRelay {
+	url: string;
+	token: string;
+}
+
 /** Process boundary of the host; tests swap the child command and stdio. */
 export interface NativeHostIo {
 	/** Chrome's side of the port: length-prefixed JSON frames, ends when the extension disconnects. */
 	input: ReadableStream<Uint8Array>;
 	/** Writes one complete length-prefixed frame to Chrome. */
 	write(bytes: Uint8Array): void;
-	/** Starts the rpc child in `cwd`, continuing the session file `resume` when given. */
-	spawn(cwd: string, relayUrl: string, resume: string | undefined): RpcChild;
+	/** Starts the rpc child in `cwd` on the chat's relay, continuing the session file `resume` when given. */
+	spawn(cwd: string, relay: PanelRelay, resume: string | undefined): RpcChild;
 	/** Port a link port serves (or joins) the relay on. */
 	relayPort: number;
 	/** Diagnostics; never stdout. */
@@ -71,8 +78,8 @@ export async function runNativeHost(relayPort = 0): Promise<void> {
 			process.stdout.write(bytes, () => resolve());
 			flushed = promise;
 		},
-		spawn: (cwd, relayUrl, resume) =>
-			spawnRpcChild(resume === undefined ? command : [...command, "--resume", resume], cwd, relayUrl),
+		spawn: (cwd, relay, resume) =>
+			spawnRpcChild(resume === undefined ? command : [...command, "--resume", resume], cwd, relay),
 		relayPort,
 		log: message => {
 			process.stderr.write(`omp native host: ${message}\n`);
@@ -87,12 +94,19 @@ export async function runNativeHost(relayPort = 0): Promise<void> {
  * Starts `command` in `cwd` with an environment for a headless panel session: the browser tool drives the user's
  * Chrome through the relay and nothing else (`PI_BROWSER_RELAY=only`), whatever the configured default: the user
  * watching the panel sees every tab the session opens. `PI_SESSION_ORIGIN=chrome` marks its sessions as the panel's,
- * which keeps them out of the terminal's resume picker and `--continue`.
+ * which keeps them out of the terminal's resume picker and `--continue`. `PI_BROWSER_RELAY_TOKEN` hands it the secret
+ * its relay was started with.
  */
-export function spawnRpcChild(command: readonly string[], cwd: string, relayUrl: string): RpcChild {
+export function spawnRpcChild(command: readonly string[], cwd: string, relay: PanelRelay): RpcChild {
 	const child = Bun.spawn([...command], {
 		cwd,
-		env: { ...process.env, PI_BROWSER_RELAY: "only", PI_PANEL_RELAY_URL: relayUrl, PI_SESSION_ORIGIN: "chrome" },
+		env: {
+			...process.env,
+			PI_BROWSER_RELAY: "only",
+			PI_PANEL_RELAY_URL: relay.url,
+			PI_BROWSER_RELAY_TOKEN: relay.token,
+			PI_SESSION_ORIGIN: "chrome",
+		},
 		stdin: "pipe",
 		stdout: "pipe",
 		stderr: "pipe",
@@ -263,9 +277,10 @@ export async function serveNativeHost(io: NativeHostIo): Promise<void> {
 		close: () => queueMicrotask(() => relay?.bridge.extClosed(socket)),
 	};
 	try {
-		relay = startRelayServer({ port: 0, chatOnly: true, group: false });
+		const token = await relayToken();
+		relay = startRelayServer({ port: 0, token, chatOnly: true, group: false });
 		relay.bridge.extConnected(socket, open.extensionId);
-		child = io.spawn(cwd, `http://127.0.0.1:${relay.port}`, open.resume);
+		child = io.spawn(cwd, { url: `http://127.0.0.1:${relay.port}`, token }, open.resume);
 	} catch (error) {
 		relay?.stop();
 		return fail(`failed to start omp: ${errorMessage(error)}`);

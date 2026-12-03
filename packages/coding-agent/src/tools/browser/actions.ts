@@ -30,6 +30,7 @@ import { resolveInitScriptSources } from "./open-options";
 import { relayEndpointsToSearch } from "./relay/discovery";
 import { isRelayOnly, type RelayKind } from "./relay/kind";
 import { relayExtensionNotice, resolveWslRelay } from "./relay/probe";
+import { relayAuthHeaders, relayToken } from "./relay/token";
 import { getWslNetworkingMode } from "./relay/wsl-networking";
 import { describeTernTargets, listTernBlocks, type TernTarget, ternTargets } from "./tern/blocks";
 import { isTernUnavailable } from "./tern/wire";
@@ -935,14 +936,15 @@ async function listRelayPages(
 	signal: AbortSignal,
 ): Promise<{ targets: CdpTarget[]; text: string }> {
 	const relays = await relayEndpointsToSearch(preferred, configuredUrl);
+	const headers = relayAuthHeaders(await relayToken());
 	if (relays.length <= 1) {
-		const targets = await listCdpTargets(preferred, signal);
+		const targets = await listCdpTargets(preferred, signal, headers);
 		return { targets, text: describeCdpTargets(targets, "Chrome pages via the relay") };
 	}
 	const listings = await Promise.all(
 		relays.map(async relay => {
 			try {
-				return { relay, targets: await listCdpTargetEntries(relay, signal), answering: true };
+				return { relay, targets: await listCdpTargetEntries(relay, signal, headers), answering: true };
 			} catch (error) {
 				throwIfAborted(signal);
 				if (relay === preferred) throw error;

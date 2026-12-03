@@ -11,6 +11,10 @@ import {
 	isOlderOmpVersion,
 } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
 import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
+import { relayAuthHeaders, relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
+
+const TOKEN = await relayToken();
+const AUTH = relayAuthHeaders(TOKEN);
 
 const LEGACY_EXTENSION_HELLO = {
 	t: "hello",
@@ -29,7 +33,7 @@ const compatible = {
 const relayURL = (port: number) => `http://127.0.0.1:${port}`;
 
 function dial(port: number, hello: object) {
-	const socket = new WebSocket(`ws://127.0.0.1:${port}/ext`);
+	const socket = new WebSocket(`ws://127.0.0.1:${port}/ext`, { headers: AUTH });
 	socket.addEventListener("open", () => socket.send(JSON.stringify(hello)), { once: true });
 	return socket;
 }
@@ -60,7 +64,7 @@ describe("waitForRelayExtension", () => {
 		const wait = waitForRelayExtension(relayURL(port), undefined, { restarted: true });
 		// Real time on purpose: the wait polls real sockets, and must find nothing listening at least once.
 		await Bun.sleep(300);
-		relay = startRelayServer({ port });
+		relay = startRelayServer({ port, token: TOKEN });
 		extension = dial(port, EXTENSION_HELLO);
 		expect(await wait).toBe("ready");
 	});
@@ -92,24 +96,24 @@ describe("waitForRelayExtension", () => {
 
 	it("rejects an extension without discarded-tab snapshots, even when it has no tabs", async () => {
 		const port = await findFreeCdpPort();
-		relay = startRelayServer({ port });
+		relay = startRelayServer({ port, token: TOKEN });
 		extension = dial(port, LEGACY_EXTENSION_HELLO);
 		expect(await waitForRelayExtension(relayURL(port))).toBe("outdated-extension");
 	});
 
 	it("keeps polling a young relay and reports ready once the extension handshakes", async () => {
 		const port = await findFreeCdpPort();
-		relay = startRelayServer({ port });
+		relay = startRelayServer({ port, token: TOKEN });
 		const wait = waitForRelayExtension(relayURL(port));
 		// The relay is serving 503 (young, no extension yet) before the extension dials in.
-		expect((await fetch(`${relayURL(port)}/json/version`)).status).toBe(503);
+		expect((await fetch(`${relayURL(port)}/json/version`, { headers: AUTH })).status).toBe(503);
 		extension = dial(port, EXTENSION_HELLO);
 		expect(await wait).toBe("ready");
 	});
 
 	it("waits through a relay's brief 503 while its browser links again", async () => {
 		const port = await findFreeCdpPort();
-		relay = startRelayServer({ port });
+		relay = startRelayServer({ port, token: TOKEN });
 		const first = dial(port, EXTENSION_HELLO);
 		expect(await waitForRelayExtension(relayURL(port))).toBe("ready");
 		const closed = Promise.withResolvers<void>();
@@ -117,7 +121,7 @@ describe("waitForRelayExtension", () => {
 		first.close();
 		await closed.promise;
 		const wait = waitForRelayExtension(relayURL(port));
-		expect((await fetch(`${relayURL(port)}/json/version`)).status).toBe(503);
+		expect((await fetch(`${relayURL(port)}/json/version`, { headers: AUTH })).status).toBe(503);
 		extension = dial(port, EXTENSION_HELLO);
 		expect(await wait).toBe("ready");
 	});
@@ -138,13 +142,13 @@ describe("relayExtensionNotice", () => {
 
 	async function startRelay(): Promise<number> {
 		const port = await findFreeCdpPort();
-		relay = startRelayServer({ port });
+		relay = startRelayServer({ port, token: TOKEN });
 		return port;
 	}
 
 	/** Connects an extension and resolves once the relay has handled its hello (a call's answer follows it). */
 	async function connectExtension(port: number, hello: object): Promise<WebSocket> {
-		const socket = new WebSocket(`ws://127.0.0.1:${port}/ext`);
+		const socket = new WebSocket(`ws://127.0.0.1:${port}/ext`, { headers: AUTH });
 		extensions.push(socket);
 		const answered = Promise.withResolvers<void>();
 		socket.addEventListener("message", event => {

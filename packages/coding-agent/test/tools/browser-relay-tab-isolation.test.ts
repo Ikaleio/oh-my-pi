@@ -13,6 +13,7 @@ import { type BrowserHandle, acquireBrowser, releaseBrowser } from "@oh-my-pi/pi
 import { unpackedExtensionId } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files";
 import { waitForRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
 import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
+import { relayCdpEndpoint, relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import type {
 	WorkerInbound,
 	WorkerInitPayload,
@@ -148,6 +149,7 @@ async function launchRelayFixture(
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-isolation-"));
 	const server = startRelayServer({
 		port: 0,
+		token: await relayToken(),
 		group: false,
 		log,
 		installRegistryFile: path.join(root, "omp", "installs.json"),
@@ -417,8 +419,9 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 		await withRelay(async ({ fixture }) => {
 			const source = await fixture.browser.newPage();
 			await source.goto(`${fixture.origin}/framed`);
-			const first = await puppeteer.connect({ browserURL: fixture.cdpUrl });
-			const second = await puppeteer.connect({ browserURL: fixture.cdpUrl });
+			const browserWSEndpoint = relayCdpEndpoint(new URL(fixture.cdpUrl).host, await relayToken());
+			const first = await puppeteer.connect({ browserWSEndpoint });
+			const second = await puppeteer.connect({ browserWSEndpoint });
 			try {
 				const firstPage = (await first.pages()).find(page => page.url() === source.url())!;
 				const secondPage = (await second.pages()).find(page => page.url() === source.url())!;

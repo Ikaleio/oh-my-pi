@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- The browser relay now answers only requests that present the per-user secret in `~/.omp/browser-relay/token` (`Authorization: Bearer` or a `token` query parameter), so web pages and local processes that cannot read that file can no longer drive your Chrome through it; set `PI_BROWSER_RELAY_TOKEN` where omp cannot read that file (WSL driving Windows Chrome, a forwarded relay on another machine)
+
 ### Added
 
 - Added `inlineImageByteBudget` to custom models and `modelOverrides` in models.yml, so a custom gateway that accepts large request bodies can state its image byte limit; snapcompact archives get half of it instead of the fixed 3 MB, which cut CJK history to about 3 frames ([#15091](https://github.com/can1357/oh-my-pi/pull/15091) by [@Ikaleio](https://github.com/Ikaleio))

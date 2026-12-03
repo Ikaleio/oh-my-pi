@@ -1,13 +1,15 @@
 import { discoverRelayEndpoints } from "../../coding-agent/src/tools/browser/relay/discovery";
+import { relayCdpEndpoint, relayToken } from "../../coding-agent/src/tools/browser/relay/token";
 /**
  * Manual end-to-end smoke for the relay: replicates the omp browser tool's
  * connection pattern against a live relay + extension.
  *
  * The tool opens TWO puppeteer connections per driven tab — the supervisor
- * (`puppeteer.connect({browserURL})`, picks a target) and a tab worker
- * (`puppeteer.connect({browserWSEndpoint})`, adopts that target by id) — so
- * this script does exactly that, then exercises evaluate/navigate/screenshot,
- * an extra CDP session, and the createTarget/closeTarget path.
+ * (`puppeteer.connect({browserWSEndpoint})` on the relay's `/cdp`, carrying the
+ * relay token; picks a target) and a tab worker (a second connection to the
+ * supervisor's `wsEndpoint()`, adopts that target by id) — so this script does
+ * exactly that, then exercises evaluate/navigate/screenshot, an extra CDP
+ * session, and the createTarget/closeTarget path.
  *
  * Usage: bun scripts/smoke.ts [relay-url] [target-substring]
  */
@@ -17,6 +19,7 @@ import puppeteer from "puppeteer-core";
 const relayUrl = Bun.argv[2] ?? (await discoverRelayEndpoints())[0];
 if (!relayUrl) throw new Error("No local omp browser relay found; supply the relay URL explicitly.");
 const matcher = Bun.argv[3] ?? "Relay Smoke Page";
+const relayEndpoint = relayCdpEndpoint(new URL(relayUrl).host, await relayToken());
 
 /** Puppeteer keeps the CDP target id on an internal field; same access the omp tab supervisor uses (`targetIdForPage`). */
 function targetIdOf(target: Target): string {
@@ -29,8 +32,12 @@ function step(name: string): void {
 	console.log(`\n== ${name}`);
 }
 
-step("supervisor: connect via browserURL");
-const supervisor = await puppeteer.connect({ browserURL: relayUrl, defaultViewport: null, protocolTimeout: 20_000 });
+step("supervisor: connect via browserWSEndpoint");
+const supervisor = await puppeteer.connect({
+	browserWSEndpoint: relayEndpoint,
+	defaultViewport: null,
+	protocolTimeout: 20_000,
+});
 console.log("version:", await supervisor.version());
 
 step("supervisor: discover targets");

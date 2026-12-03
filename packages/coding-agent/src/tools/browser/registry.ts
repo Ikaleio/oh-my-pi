@@ -31,6 +31,7 @@ import {
 	UPDATE_RELAY_EXTENSION,
 	waitForRelayExtension,
 } from "./relay/probe";
+import { relayCdpEndpoint, relayToken } from "./relay/token";
 import { ensureSharedBrowser } from "./shared-daemon";
 import type { TernKind } from "./tern/kind";
 import { TernSocketClient } from "./tern/wire";
@@ -251,6 +252,8 @@ function puppeteerHandle(
 const RELAY_FAILURES: Partial<Record<RelayWaitOutcome, (cdpUrl: string) => string>> = {
 	unreachable: cdpUrl =>
 		`Nothing serves the omp browser relay at ${cdpUrl}: Chrome is not running with the omp extension. Open Chrome; if the extension is loaded, run \`omp browser-relay install\` to register its native host.`,
+	unauthorized: cdpUrl =>
+		`The omp browser relay at ${cdpUrl} rejected this omp's relay token. Set PI_BROWSER_RELAY_TOKEN to the token in ~/.omp/browser-relay/token of the user whose Chrome serves the relay.`,
 	"no-extension": cdpUrl =>
 		`The omp browser relay at ${cdpUrl} is up, but its browser never said hello. Reload the omp extension in Chrome.`,
 	"outdated-relay": cdpUrl =>
@@ -272,9 +275,11 @@ async function openRelayHandle(kind: RelayKind, opts: AcquireBrowserOptions): Pr
 		const reason =
 			outcome === "unreachable"
 				? "the verified Windows relay did not answer from WSL"
-				: outcome === "no-extension"
-					? "the Windows relay has not heard from Chrome"
-					: "the Windows relay or Chrome extension is incompatible";
+				: outcome === "unauthorized"
+					? "the Windows relay rejected this omp's relay token; set PI_BROWSER_RELAY_TOKEN in WSL to the token in %USERPROFILE%\\.omp\\browser-relay\\token"
+					: outcome === "no-extension"
+						? "the Windows relay has not heard from Chrome"
+						: "the Windows relay or Chrome extension is incompatible";
 		throw new ToolError(`Cannot connect to the Windows omp browser relay at ${cdpUrl}: ${reason}.`);
 	}
 	// A host from an older omp keeps serving across upgrades. Restart an incompatible one from the installed omp,
@@ -286,11 +291,11 @@ async function openRelayHandle(kind: RelayKind, opts: AcquireBrowserOptions): Pr
 	}
 	const failure = RELAY_FAILURES[outcome];
 	if (failure) throw new ToolError(failure(cdpUrl));
-	const browser = await connectCdp(
-		windowsInstance === undefined
-			? { browserURL: cdpUrl }
-			: { browserWSEndpoint: `ws://${new URL(cdpUrl).host}/cdp` },
-	);
+	// Puppeteer's `browserURL` discovery cannot authenticate; the relay's websocket takes the token in its URL, which
+	// the handle's `wsEndpoint` then hands to tab workers.
+	const browser = await connectCdp({
+		browserWSEndpoint: relayCdpEndpoint(new URL(cdpUrl).host, await relayToken()),
+	});
 	return puppeteerHandle(kind, browser, { cdpUrl });
 }
 

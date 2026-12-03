@@ -1,8 +1,9 @@
 /**
  * HTTP + WebSocket server for the browser relay, bound to loopback only (whatever reaches it drives the user's browser).
- * Impersonates Chrome's CDP discovery so clients connect with a plain `browserURL`:
- * - `GET /json/version` → 200 with `webSocketDebuggerUrl` once an extension said hello, else 503; both name
- *   `ompRelayInstance`. `GET /json` / `/json/list` → page targets.
+ * Every request on every path presents the relay token (`token.ts`) as `Authorization: Bearer` or, from a client that
+ * cannot set headers, a `token` query parameter; anything else gets 401. Impersonates Chrome's CDP discovery:
+ * - `GET /json/version` → 200 with `webSocketDebuggerUrl` (carrying the token) once an extension said hello, else 503;
+ *   both name `ompRelayInstance`. `GET /json` / `/json/list` → page targets.
  * - `WS /cdp` → CDP clients (`?claim=<targetId>` from an omp tab worker); `WS /ext` → other browsers' native hosts.
  * - `POST /omp/extensions/recheck`, `POST /omp/relay/restart` → install-sync and upgrade hooks for the omp CLI.
  */
@@ -13,10 +14,13 @@ import { RelayBridge } from "./bridge";
 import { extensionIdForPath, installedRelayExtensionStamp } from "./extension-files";
 import { readRelayInstalls, registeredRelayExtensionIds, syncRelayInstalls } from "./installs";
 import { RELAY_RECHECK_PATH, RELAY_RESTART_PATH } from "./protocol";
+import { RELAY_TOKEN_PARAM, relayCdpEndpoint } from "./token";
 
 /** Options for {@link startRelayServer}. */
 export interface RelayServerOptions {
 	port: number;
+	/** The secret every request must present: `relayToken()` for a real relay. */
+	token: string;
 	/** Accept the browser only over its chat native messaging port. */
 	chatOnly?: boolean;
 	/** A `POST /omp/relay/restart`; returns whether the server is going away. Absent, every restart is refused. */
@@ -63,8 +67,22 @@ function isWsAuthority(raw: string): boolean {
 	}
 }
 
+const BEARER = /^Bearer\s+(\S+)\s*$/i;
+
+/**
+ * Whether `req` presents the token whose SHA-256 is `expected`: comparing digests keeps the check constant-time
+ * whatever length the client sends.
+ */
+function presentsToken(req: Request, url: URL, expected: Buffer): boolean {
+	const header = req.headers.get("authorization");
+	const presented = header === null ? url.searchParams.get(RELAY_TOKEN_PARAM) : BEARER.exec(header)?.[1];
+	return typeof presented === "string" && crypto.timingSafeEqual(Bun.CryptoHasher.hash("sha256", presented), expected);
+}
+
 /** Start the relay server on 127.0.0.1. Throws if the port is taken. */
 export function startRelayServer(opts: RelayServerOptions): RelayServer {
+	if (!opts.token) throw new Error("The browser relay needs a token");
+	const expectedToken = Bun.CryptoHasher.hash("sha256", opts.token);
 	const log = opts.log ?? (() => {});
 	const registry = { registryFile: opts.installRegistryFile };
 	const bridge = new RelayBridge({
@@ -108,6 +126,9 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 					? req.url.slice(`http://${rawHost}`.length)
 					: req.url;
 			const url = new URL(requestUrl, `http://${fallback}`);
+			if (!presentsToken(req, url, expectedToken)) {
+				return new Response("Unauthorized", { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
+			}
 			const path = url.pathname.replace(/\/+$/, "") || "/";
 			const origin = req.headers.get("origin");
 			if (path === "/cdp" || (path === "/ext" && !opts.chatOnly)) {
@@ -139,7 +160,10 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 			if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
 			if (path === "/json/version") {
 				if (bridge.ready)
-					return Response.json({ ...bridge.versionInfo(`ws://${host}/cdp`), ompRelayInstance: instance });
+					return Response.json({
+						...bridge.versionInfo(relayCdpEndpoint(host, opts.token)),
+						ompRelayInstance: instance,
+					});
 				const unavailable = {
 					ompRelayVersion: VERSION,
 					ompRelayInstance: instance,

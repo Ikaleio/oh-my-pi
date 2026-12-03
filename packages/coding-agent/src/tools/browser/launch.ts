@@ -45,6 +45,7 @@ import stealthCodecsScript from "../puppeteer/12_stealth_codecs.txt" with { type
 import stealthWorkerScript from "../puppeteer/13_stealth_worker.txt" with { type: "text" };
 import { ToolError } from "../tool-errors";
 import { withDownload } from "../../downloads/activity";
+import { redactUrlForLog } from "../../utils/redact-url";
 import { TOOL_TIMEOUTS } from "../tool-timeouts";
 import { findUserDataDirInArgs, gracefulKillTreeOnce, killTreeOnce, probeCdpResponse } from "./attach";
 
@@ -288,14 +289,22 @@ export async function connectPuppeteer(puppeteer: typeof Puppeteer, options: Con
 				? new Error(error.message, { cause: error })
 				: toError(error);
 		// Bun's `ws` shim (1.4.4+) rejects a refused upgrade with only "Unexpected server response: <status>";
-		// name the debugger endpoint the way Bun's native WebSocket error does.
+		// name the debugger endpoint the way Bun's native WebSocket error does. The omp relay's endpoint carries its
+		// token in the query, which no error may repeat.
+		const direct = options.browserWSEndpoint;
 		if (failure.message.startsWith("Unexpected server response: ")) {
 			const endpoint =
-				options.browserWSEndpoint ??
-				(options.browserURL && (await debuggerEndpointOf(options.browserURL))) ??
-				options.browserURL;
+				direct ?? (options.browserURL && (await debuggerEndpointOf(options.browserURL))) ?? options.browserURL;
 			if (endpoint)
-				throw new Error(`WebSocket connection to '${endpoint}' failed: ${failure.message}`, { cause: failure });
+				throw new Error(`WebSocket connection to '${redactUrlForLog(endpoint)}' failed: ${failure.message}`, {
+					cause: failure,
+				});
+		}
+		// Bun's native error names the endpoint itself; the raw error stays out of the cause for the same reason.
+		if (direct) {
+			const shown = redactUrlForLog(direct);
+			if (shown !== direct && failure.message.includes(direct))
+				throw new Error(failure.message.replaceAll(direct, shown));
 		}
 		throw failure;
 	}

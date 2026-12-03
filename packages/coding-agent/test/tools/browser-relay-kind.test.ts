@@ -5,6 +5,7 @@ import { createBrowserPrelude, resolveBrowserKind, resolveRelayKind } from "@oh-
 import { acquireBrowser, type BrowserKindTag, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
 import type { RelayKind } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/kind";
 import { DISCARDED_TABS_PROTOCOL_VERSION } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
+import { relayCdpEndpoint, relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import { toolSession } from "../helpers/Ucodingagen5";
 
 describe("resolveRelayKind", () => {
@@ -82,7 +83,9 @@ describe("Windows relay acquisition", () => {
 		version = ready;
 		const handle = await acquireBrowser(kind, opts);
 		try {
-			expect("wsEndpoint" in handle && handle.wsEndpoint).toBe(`ws://${server.url.host}/cdp`);
+			expect("wsEndpoint" in handle && handle.wsEndpoint).toBe(
+				relayCdpEndpoint(server.url.host, await relayToken()),
+			);
 			await expect(acquireBrowser({ ...kind, windowsInstance: crypto.randomUUID() }, opts)).rejects.toThrow(
 				/verified Windows relay did not answer/,
 			);

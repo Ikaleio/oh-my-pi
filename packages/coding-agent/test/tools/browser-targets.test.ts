@@ -11,6 +11,7 @@ import {
 	type TabSnapshot,
 } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
 import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
+import { relayAuthHeaders, relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import * as registry from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
 import * as windowsDiscovery from "@oh-my-pi/pi-coding-agent/tools/browser/relay/windows-discovery";
 import * as networking from "@oh-my-pi/pi-coding-agent/tools/browser/relay/wsl-networking";
@@ -193,7 +194,7 @@ function snapshot(tabId: number, fields: Partial<TabSnapshot>): TabSnapshot {
 /** Stands in for the relay extension: says hello with `tabs` and acknowledges every RPC. */
 async function connectExtension(port: number, tabs: TabSnapshot[]): Promise<WebSocket> {
 	const opened = Promise.withResolvers<WebSocket>();
-	const ws = new WebSocket(`ws://127.0.0.1:${port}/ext`);
+	const ws = new WebSocket(`ws://127.0.0.1:${port}/ext`, { headers: relayAuthHeaders(await relayToken()) });
 	ws.addEventListener("open", () => {
 		ws.send(
 			JSON.stringify({
@@ -219,7 +220,9 @@ async function connectExtension(port: number, tabs: TabSnapshot[]): Promise<WebS
 
 async function windowsKind(port: number) {
 	const cdpUrl = `http://127.0.0.1:${port}`;
-	const info = await (await fetch(`${cdpUrl}/json/version`, { proxy: "" })).json();
+	const info = await (
+		await fetch(`${cdpUrl}/json/version`, { proxy: "", headers: relayAuthHeaders(await relayToken()) })
+	).json();
 	if (!isRecord(info) || typeof info.ompRelayInstance !== "string") throw new Error("No relay instance");
 	return { kind: "relay" as const, cdpUrl, windowsInstance: info.ompRelayInstance };
 }
@@ -229,8 +232,8 @@ describe("browser open with a mirrored WSL relay", () => {
 		process.env.PI_BROWSER_RELAY = "1";
 		const realWorker = globalThis.Worker;
 		let workers = 0;
-		const old = startRelayServer({ port: 0 });
-		const replacement = startRelayServer({ port: 0 });
+		const old = startRelayServer({ port: 0, token: await relayToken() });
+		const replacement = startRelayServer({ port: 0, token: await relayToken() });
 		const name = "windows-bound";
 		const freshName = "windows-fresh";
 		const panelName = "windows-panel";
@@ -330,7 +333,7 @@ describe("browser targets with the relay", () => {
 			local.mockResolvedValueOnce([reused.url.origin]);
 			const tool = session();
 			for (const title of ["First", "Second"]) {
-				const host = startRelayServer({ port: 0 });
+				const host = startRelayServer({ port: 0, token: await relayToken() });
 				hosts.push(host); // Keep the first port allocated so the replacement cannot reuse it.
 				const url = `https://example.com/${title}`;
 				const peer = await connectExtension(host.port, [snapshot(1, { url, title })]);
@@ -356,7 +359,7 @@ describe("browser targets with the relay", () => {
 
 	it("lists the user's Chrome pages, skipping discarded ones", async () => {
 		const port = await findFreeCdpPort();
-		relay = startRelayServer({ port });
+		relay = startRelayServer({ port, token: await relayToken() });
 		extension = await connectExtension(port, [
 			snapshot(1, { url: "https://mail.example/", title: "Mail", active: true }),
 			snapshot(2, { url: "https://docs.example/", title: "Docs" }),
@@ -386,10 +389,10 @@ describe("browser targets with a relay per Chrome profile", () => {
 		const home = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-profiles-"));
 		const homedir = spyOn(os, "homedir").mockReturnValue(home);
 		const olderPort = await findFreeCdpPort();
-		const older = startRelayServer({ port: olderPort });
+		const older = startRelayServer({ port: olderPort, token: await relayToken() });
 		const olderExtension = await connectExtension(olderPort, olderTabs);
 		const newerPort = await findFreeCdpPort();
-		const newer = startRelayServer({ port: newerPort });
+		const newer = startRelayServer({ port: newerPort, token: await relayToken() });
 		const newerExtension = await connectExtension(newerPort, newerTabs);
 		const endpoints = path.join(path.dirname(getBrowserRelayInstallRegistryFile()), "endpoints");
 		await fs.mkdir(endpoints, { recursive: true });

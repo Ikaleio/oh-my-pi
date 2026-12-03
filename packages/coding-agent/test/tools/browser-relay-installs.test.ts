@@ -26,7 +26,9 @@ import {
 } from "../../src/tools/browser/relay/installs";
 import { writeRelayNativeHost } from "../../src/tools/browser/relay/native-host-manifest";
 import { type RelayServer, startRelayServer } from "../../src/tools/browser/relay/server";
+import { relayAuthHeaders } from "../../src/tools/browser/relay/token";
 
+const TOKEN = "relay-test-token";
 const OLD = "1.2.3";
 const MANIFEST = "sh.omp.browser.json";
 
@@ -51,7 +53,7 @@ const install = (folder: string) => installRelayExtension(home.join(folder), { r
 
 async function startRelay(log?: (message: string) => void) {
 	const port = await findFreeCdpPort();
-	relay = startRelayServer({ port, group: false, installRegistryFile: registryFile, log });
+	relay = startRelayServer({ port, token: TOKEN, group: false, installRegistryFile: registryFile, log });
 	return { port, relay };
 }
 
@@ -149,7 +151,7 @@ async function connectExtension(
 	stamp: { ompVersion: string; ompBuild?: string } = { ompVersion: OLD },
 ): Promise<{ reloaded: Promise<void> }> {
 	const ws = new WebSocket(`ws://127.0.0.1:${port}/ext`, {
-		headers: { Origin: `chrome-extension://${extensionId}` },
+		headers: { Origin: `chrome-extension://${extensionId}`, ...relayAuthHeaders(TOKEN) },
 	});
 	sockets.push(ws);
 	const opened = Promise.withResolvers<void>();

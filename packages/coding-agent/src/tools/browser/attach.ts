@@ -9,6 +9,7 @@ import type { Browser, Page, Target } from "puppeteer-core";
 import { throwIfAborted } from "../tool-errors";
 import { ToolError } from "../tool-errors";
 import { isPuppeteerTimeout, privateTargetId } from "./launch";
+import { relayAuthHeaders, relayToken } from "./relay/token";
 
 const ATTACH_TARGET_SKIP_PATTERN =
 	/request[\s_-]?handler|devtools|background[\s_-]?(?:page|host)|service[\s_-]?worker/i;
@@ -42,9 +43,15 @@ export interface CdpProbeResponse {
 	body: string;
 }
 
-interface RawGetOptions {
+/** Options of {@link probeCdpStatus} and {@link probeCdpResponse}. */
+export interface CdpProbeOptions {
 	timeoutMs: number;
 	signal?: AbortSignal;
+	/** Extra request headers, such as the omp relay's `Authorization`. */
+	headers?: Record<string, string>;
+}
+
+interface RawGetOptions extends CdpProbeOptions {
 	/** Resolve after the body arrives (Content-Length or peer close) instead of on the status line. */
 	readBody: boolean;
 }
@@ -70,6 +77,12 @@ async function rawHttpGet(url: string, opts: RawGetOptions): Promise<CdpProbeRes
 	if (opts.signal?.aborted) return null;
 	const port = target.port ? Number(target.port) : 80;
 	const requestPath = `${target.pathname}${target.search}` || "/";
+	let extraHeaders = "";
+	for (const [name, value] of Object.entries(opts.headers ?? {})) {
+		// A header value spanning lines would forge more of the request.
+		if (/[\r\n]/.test(name + value)) return null;
+		extraHeaders += `${name}: ${value}\r\n`;
+	}
 	const { promise, resolve } = Promise.withResolvers<CdpProbeResponse | null>();
 	let socket: Socket<undefined> | undefined;
 	let settled = false;
@@ -100,7 +113,9 @@ async function rawHttpGet(url: string, opts: RawGetOptions): Promise<CdpProbeRes
 			port,
 			socket: {
 				open(s) {
-					s.write(`GET ${requestPath} HTTP/1.1\r\nHost: ${target.hostname}:${port}\r\nConnection: close\r\n\r\n`);
+					s.write(
+						`GET ${requestPath} HTTP/1.1\r\nHost: ${target.hostname}:${port}\r\n${extraHeaders}Connection: close\r\n\r\n`,
+					);
 				},
 				data(_s, chunk) {
 					buffered += chunk.toString("latin1");
@@ -142,10 +157,7 @@ async function rawHttpGet(url: string, opts: RawGetOptions): Promise<CdpProbeRes
  * Proxy-proof loopback probe resolving to the response status code, or null
  * when the endpoint is unreachable, aborted, malformed, or slow past `timeoutMs`.
  */
-export async function probeCdpStatus(
-	url: string,
-	opts: { timeoutMs: number; signal?: AbortSignal },
-): Promise<number | null> {
+export async function probeCdpStatus(url: string, opts: CdpProbeOptions): Promise<number | null> {
 	const response = await rawHttpGet(url, { ...opts, readBody: false });
 	return response?.status ?? null;
 }
@@ -155,10 +167,7 @@ export async function probeCdpStatus(
  * whose non-2xx answer carries state, like the relay's 503). Null on the same
  * conditions as {@link probeCdpStatus}.
  */
-export function probeCdpResponse(
-	url: string,
-	opts: { timeoutMs: number; signal?: AbortSignal },
-): Promise<CdpProbeResponse | null> {
+export function probeCdpResponse(url: string, opts: CdpProbeOptions): Promise<CdpProbeResponse | null> {
 	return rawHttpGet(url, { ...opts, readBody: true });
 }
 
@@ -578,8 +587,10 @@ export async function waitForMainFrame(
 		}
 	}
 }
+/** `/json` at `relayJson`; `headers` authenticate to the omp relay and are never sent to another CDP endpoint. */
 async function fetchRelayEntries(
 	relayJson: string,
+	headers: Record<string, string> | undefined,
 	signal?: AbortSignal,
 	timeoutMs = RELAY_JSON_TIMEOUT_MS,
 ): Promise<RelayJsonEntry[] | null> {
@@ -587,6 +598,7 @@ async function fetchRelayEntries(
 		const res = await probeCdpResponse(`${relayJson.replace(/\/$/, "")}/json`, {
 			timeoutMs,
 			signal,
+			headers,
 		});
 		if (!res || res.status < 200 || res.status >= 300) return null;
 		const body: unknown = JSON.parse(Buffer.from(res.body, "latin1").toString("utf8"));
@@ -656,17 +668,25 @@ export function describeCdpTargets(targets: readonly CdpTarget[], source: string
 	return `${source} (adopt one with target set to its URL or a title substring):\n${list}`;
 }
 
-/** The pages of the CDP browser at `cdpUrl` (its HTTP discovery endpoint, the relay's included) `target` can adopt. */
-export async function listCdpTargets(cdpUrl: string, signal?: AbortSignal): Promise<CdpTarget[]> {
-	return (await listCdpTargetEntries(cdpUrl, signal)).map(entry => entry.target);
+/**
+ * The pages of the CDP browser at `cdpUrl` (its HTTP discovery endpoint, the relay's included) `target` can adopt.
+ * `headers` authenticate to an omp relay.
+ */
+export async function listCdpTargets(
+	cdpUrl: string,
+	signal?: AbortSignal,
+	headers?: Record<string, string>,
+): Promise<CdpTarget[]> {
+	return (await listCdpTargetEntries(cdpUrl, signal, headers)).map(entry => entry.target);
 }
 
 /** {@link listCdpTargets} with each page's target id, by which pages several relays list are told apart. */
 export async function listCdpTargetEntries(
 	cdpUrl: string,
 	signal?: AbortSignal,
+	headers?: Record<string, string>,
 ): Promise<Array<{ id: string; target: CdpTarget }>> {
-	const entries = await fetchRelayEntries(cdpUrl, signal);
+	const entries = await fetchRelayEntries(cdpUrl, headers, signal);
 	if (!entries) throw new ToolError(`The browser at ${cdpUrl} did not list its pages (GET /json failed).`);
 	return cdpTargetEntries(entries);
 }
@@ -704,7 +724,8 @@ export async function findRelayForTarget(
 	matcher: string,
 	signal?: AbortSignal,
 ): Promise<string | null> {
-	const listings = await Promise.all(cdpUrls.map(cdpUrl => fetchRelayEntries(cdpUrl, signal)));
+	const headers = relayAuthHeaders(await relayToken());
+	const listings = await Promise.all(cdpUrls.map(cdpUrl => fetchRelayEntries(cdpUrl, headers, signal)));
 	const index = listings.findIndex(entries =>
 		entries?.some(
 			entry => entry.type === "page" && isAdoptableRelayEntry(entry) && relayEntryMatches(entry, matcher),
@@ -746,7 +767,8 @@ export async function pickElectronTarget(browser: Browser, options: PickTargetOp
 	throwIfAborted(options.signal);
 	let relayHasNoEligibleTabs = false;
 	if (options.relayJson) {
-		let entries = await fetchRelayEntries(options.relayJson, options.signal);
+		const headers = relayAuthHeaders(await relayToken());
+		let entries = await fetchRelayEntries(options.relayJson, headers, options.signal);
 		const matcher = options.matcher;
 		const settleDeadline = Date.now() + RELAY_MATCH_SETTLE_MS;
 		while (
@@ -765,6 +787,7 @@ export async function pickElectronTarget(browser: Browser, options: PickTargetOp
 			await abortable(options.signal, () => Bun.sleep(Math.min(RELAY_MATCH_POLL_MS, settleDeadline - Date.now())));
 			const polled = await fetchRelayEntries(
 				options.relayJson,
+				headers,
 				options.signal,
 				Math.max(1, settleDeadline - Date.now()),
 			);

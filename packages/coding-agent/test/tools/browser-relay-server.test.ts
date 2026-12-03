@@ -2,6 +2,11 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { findFreeCdpPort } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
 import { relayCdpClientsOf } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
 import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
+import { relayAuthHeaders } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
+
+const TOKEN = "relay-test-token";
+const AUTH = relayAuthHeaders(TOKEN);
+const AUTH_LINE = `Authorization: ${AUTH.Authorization}\r\n`;
 
 const EXTENSION_HELLO = {
 	t: "hello",
@@ -70,7 +75,7 @@ function parseVersion(response: string): Record<string, string> {
 
 async function connectExtension(port: number): Promise<WebSocket> {
 	const { promise, resolve, reject } = Promise.withResolvers<WebSocket>();
-	const ws = new WebSocket(`ws://127.0.0.1:${port}/ext`);
+	const ws = new WebSocket(`ws://127.0.0.1:${port}/ext`, { headers: AUTH });
 	ws.addEventListener(
 		"open",
 		() => {
@@ -86,7 +91,7 @@ async function connectExtension(port: number): Promise<WebSocket> {
 async function waitForDiscovery(port: number): Promise<void> {
 	const deadline = Date.now() + 1_000;
 	while (Date.now() < deadline) {
-		const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+		const response = await fetch(`http://127.0.0.1:${port}/json/version`, { headers: AUTH });
 		if (response.status === 200) return;
 	}
 	throw new Error("Relay discovery endpoint did not become ready");
@@ -105,7 +110,7 @@ describe("browser relay discovery endpoint", () => {
 
 	async function startReadyRelay(): Promise<number> {
 		const port = await findFreeCdpPort();
-		relay = startRelayServer({ port });
+		relay = startRelayServer({ port, token: TOKEN });
 		extension = await connectExtension(port);
 		await waitForDiscovery(port);
 		return port;
@@ -115,25 +120,27 @@ describe("browser relay discovery endpoint", () => {
 		const port = await startReadyRelay();
 		const response = await rawGet(
 			port,
-			"GET /json/version HTTP/1.1\r\nHost: 100.100.92.97:12803\r\nConnection: close\r\n\r\n",
+			`GET /json/version HTTP/1.1\r\nHost: 100.100.92.97:12803\r\n${AUTH_LINE}Connection: close\r\n\r\n`,
 		);
-		expect(parseVersion(response).webSocketDebuggerUrl).toBe("ws://100.100.92.97:12803/cdp");
+		expect(parseVersion(response).webSocketDebuggerUrl).toBe(`ws://100.100.92.97:12803/cdp?token=${TOKEN}`);
 	});
 
 	it.each([
-		["missing Host", "GET /json/version HTTP/1.0\r\n\r\n"],
-		["empty Host", "GET /json/version HTTP/1.1\r\nHost: \r\nConnection: close\r\n\r\n"],
-		["unusable Host", "GET /json/version HTTP/1.1\r\nHost: bad/host@evil\r\nConnection: close\r\n\r\n"],
+		["missing Host", `GET /json/version HTTP/1.0\r\n${AUTH_LINE}\r\n`],
+		["empty Host", `GET /json/version HTTP/1.1\r\nHost: \r\n${AUTH_LINE}Connection: close\r\n\r\n`],
+		["unusable Host", `GET /json/version HTTP/1.1\r\nHost: bad/host@evil\r\n${AUTH_LINE}Connection: close\r\n\r\n`],
 	])("uses loopback discovery for %s", async (_, request) => {
 		const port = await startReadyRelay();
-		expect(parseVersion(await rawGet(port, request)).webSocketDebuggerUrl).toBe(`ws://127.0.0.1:${port}/cdp`);
+		expect(parseVersion(await rawGet(port, request)).webSocketDebuggerUrl).toBe(
+			`ws://127.0.0.1:${port}/cdp?token=${TOKEN}`,
+		);
 	});
 
 	it("reports how many CDP clients are connected, both while waiting for the extension and once ready", async () => {
 		const port = await findFreeCdpPort();
-		relay = startRelayServer({ port });
+		relay = startRelayServer({ port, token: TOKEN });
 		const discovery = async () => {
-			const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+			const response = await fetch(`http://127.0.0.1:${port}/json/version`, { headers: AUTH });
 			const body: unknown = await response.json();
 			return {
 				status: response.status,
@@ -141,7 +148,7 @@ describe("browser relay discovery endpoint", () => {
 			};
 		};
 		expect(await discovery()).toEqual({ status: 503, clients: 0 });
-		const client = new WebSocket(`ws://127.0.0.1:${port}/cdp`);
+		const client = new WebSocket(`ws://127.0.0.1:${port}/cdp?token=${TOKEN}`);
 		const opened = Promise.withResolvers<void>();
 		client.addEventListener("open", () => opened.resolve(), { once: true });
 		await opened.promise;

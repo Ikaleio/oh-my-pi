@@ -14,6 +14,7 @@ import {
 import { resolveSessionCwd } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/panel-sessions";
 import { requestRelayRestart, waitForRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
 import { RELAY_RESTART_PATH } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
+import { relayAuthHeaders, relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import * as dirs from "@oh-my-pi/pi-utils/dirs";
 import type { FromNativeHost, ToNativeHost } from "../../../browser-relay/extension/messages";
 import { discoverRelayEndpoints } from "../../src/tools/browser/relay/discovery";
@@ -41,7 +42,7 @@ for await (const bytes of Bun.stdin.stream()) {
 		} else if (command.type === "echo") {
 			await out(JSON.stringify({ type: "response", command: "echo", success: true, data: { cwd: process.cwd(), relay: process.env.PI_BROWSER_RELAY, protocol } }));
 		} else if (command.type === "browser") {
-			const response = await fetch(process.env.PI_PANEL_RELAY_URL + "/json/version");
+			const response = await fetch(process.env.PI_PANEL_RELAY_URL + "/json/version", { headers: { Authorization: "Bearer " + process.env.PI_BROWSER_RELAY_TOKEN } });
 			await out(JSON.stringify({ type: "response", command: "browser", data: { url: process.env.PI_PANEL_RELAY_URL, status: response.status } }));
 		} else if (command.type === "big") {
 			await out(JSON.stringify({ type: "message_update", text: "é".repeat(600_000) }));
@@ -110,9 +111,9 @@ async function startHost(relayPort = 0): Promise<Harness> {
 				}
 			}
 		},
-		spawn: (cwd, relayUrl) => {
+		spawn: (cwd, relay) => {
 			spawnedIn.push(cwd);
-			return spawnRpcChild([process.execPath, script], cwd, relayUrl);
+			return spawnRpcChild([process.execPath, script], cwd, relay);
 		},
 		relayPort,
 		log: () => {},
@@ -239,7 +240,10 @@ const HELLO = {
 
 /** The `ompRelayInstance` of the relay answering on `port`. */
 async function relayInstance(port: number): Promise<unknown> {
-	const body: unknown = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+	const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+		headers: relayAuthHeaders(await relayToken()),
+	});
+	const body: unknown = await response.json();
 	return typeof body === "object" && body !== null ? Reflect.get(body, "ompRelayInstance") : undefined;
 }
 
@@ -364,7 +368,10 @@ describe("native host relay link", () => {
 		expect(await waitForRelayExtension(cdpUrl)).toBe("ready");
 
 		expect(await requestRelayRestart(cdpUrl, { idleOnly: false })).toBe(false);
-		const restart = await fetch(`${cdpUrl}${RELAY_RESTART_PATH}?version=999.0.0`, { method: "POST" });
+		const restart = await fetch(`${cdpUrl}${RELAY_RESTART_PATH}?version=999.0.0`, {
+			method: "POST",
+			headers: relayAuthHeaders(await relayToken()),
+		});
 		expect(restart.status).toBe(202);
 		await host.done;
 		expect(await waitForRelayExtension(cdpUrl)).toBe("unreachable");

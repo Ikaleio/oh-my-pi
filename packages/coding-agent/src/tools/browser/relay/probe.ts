@@ -1,6 +1,7 @@
 /**
  * Client side of the browser relay: waiting for it to drive a browser, and asking an outdated one to restart. Nothing
- * on the port means no browser with the extension runs (or its next host is starting); a 503 means no hello yet.
+ * on the port means no browser with the extension runs (or its next host is starting); a 503 means no hello yet; a 401
+ * means the relay holds another token than this omp presents.
  */
 import { untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
 import { VERSION } from "@oh-my-pi/pi-utils/dirs";
@@ -8,6 +9,7 @@ import { ToolError, throwIfAborted } from "../../tool-errors";
 import { probeCdpResponse } from "../attach";
 import type { RelayKind } from "./kind";
 import { DISCARDED_TABS_PROTOCOL_VERSION, isOlderOmpVersion, RELAY_RESTART_PATH } from "./protocol";
+import { relayAuthHeaders, relayToken } from "./token";
 import { discoverWindowsRelay } from "./windows-discovery";
 
 /** How long a relay that is up may go without its browser's hello. */
@@ -20,11 +22,13 @@ const POLL_INTERVAL_MS = 150;
 
 /**
  * Outcome of {@link waitForRelayExtension}: `unreachable` when no relay serves, `no-extension` when its browser sent no
- * hello in the window, `idle-older-relay` for a ready relay of an older omp without CDP clients.
+ * hello in the window, `idle-older-relay` for a ready relay of an older omp without CDP clients, `unauthorized` when the
+ * relay refused this omp's token.
  */
 export type RelayWaitOutcome =
 	| "ready"
 	| "unreachable"
+	| "unauthorized"
 	| "no-extension"
 	| "outdated-relay"
 	| "idle-older-relay"
@@ -47,13 +51,21 @@ function reportedRelayInstance(info: VersionBody | null): string | undefined {
 	if (info && relayVersionOf(info) && typeof info.ompRelayInstance === "string") return info.ompRelayInstance;
 }
 
-/** The `/json/version` status and body (null when not an object) at `cdpUrl`; null when nothing answers. */
+/**
+ * The `/json/version` status and body (null when not an object) at `cdpUrl`, asked with `token`; null when nothing
+ * answers.
+ */
 async function probeVersion(
 	cdpUrl: string,
+	token: string,
 	signal?: AbortSignal,
 	timeoutMs = PROBE_TIMEOUT_MS,
 ): Promise<{ status: number; body: VersionBody | null } | null> {
-	const response = await probeCdpResponse(`${cdpUrl}/json/version`, { timeoutMs, signal });
+	const response = await probeCdpResponse(`${cdpUrl}/json/version`, {
+		timeoutMs,
+		signal,
+		headers: relayAuthHeaders(token),
+	});
 	if (response === null) return null;
 	let parsed: unknown = null;
 	try {
@@ -89,9 +101,10 @@ async function probeRelayIdentity(
 	signal?: AbortSignal,
 	readyOnly = false,
 ): Promise<string | undefined> {
+	const token = await relayToken();
 	// The raw probe bounds its response but still awaits the TCP connect.
 	const reply = await withTimeout(
-		probeVersion(cdpUrl, signal, WSL_RELAY_PROBE_TIMEOUT_MS),
+		probeVersion(cdpUrl, token, signal, WSL_RELAY_PROBE_TIMEOUT_MS),
 		WSL_RELAY_PROBE_TIMEOUT_MS,
 		"Relay identity probe timed out",
 		signal,
@@ -129,8 +142,8 @@ export async function resolveWslRelay(local: RelayKind, signal?: AbortSignal, bo
 }
 
 /** The id of the relay server answering at `cdpUrl`, ready or waiting; null when none answers. */
-async function relayInstanceAt(cdpUrl: string, signal?: AbortSignal): Promise<string | null> {
-	const response = await probeVersion(cdpUrl, signal);
+async function relayInstanceAt(cdpUrl: string, token: string, signal?: AbortSignal): Promise<string | null> {
+	const response = await probeVersion(cdpUrl, token, signal);
 	if (response === null) return null;
 	const instance = response.body?.ompRelayInstance;
 	return typeof instance === "string" ? instance : "";
@@ -156,13 +169,16 @@ export async function waitForRelayExtension(
 ): Promise<RelayWaitOutcome> {
 	const reachableBy = Date.now() + (options?.restarted ? RESTART_WINDOW_MS : 0);
 	const windowsInstance = options?.windowsInstance;
+	const token = await relayToken();
 	let helloBy: number | null = null;
 	for (;;) {
 		throwIfAborted(signal);
-		const response = await probeVersion(cdpUrl, signal);
+		const response = await probeVersion(cdpUrl, token, signal);
 		throwIfAborted(signal);
 		if (response === null) {
 			if (Date.now() >= reachableBy) return "unreachable";
+		} else if (response.status === 401) {
+			return "unauthorized";
 		} else {
 			const parsed = response.body;
 			if (windowsInstance !== undefined && reportedRelayInstance(parsed) !== windowsInstance) return "unreachable";
@@ -187,11 +203,16 @@ export async function requestRelayRestart(
 	options: { idleOnly: boolean; signal?: AbortSignal },
 ): Promise<boolean> {
 	const { signal } = options;
-	const before = await relayInstanceAt(cdpUrl, signal);
+	const token = await relayToken();
+	const before = await relayInstanceAt(cdpUrl, token, signal);
 	if (before === null) return false;
 	const query = `version=${encodeURIComponent(VERSION)}${options.idleOnly ? "&idle=1" : ""}`;
 	try {
-		const response = await fetch(`${cdpUrl}${RELAY_RESTART_PATH}?${query}`, { method: "POST", signal });
+		const response = await fetch(`${cdpUrl}${RELAY_RESTART_PATH}?${query}`, {
+			method: "POST",
+			headers: relayAuthHeaders(token),
+			signal,
+		});
 		if (response.status !== 202) return false;
 	} catch {
 		throwIfAborted(signal);
@@ -202,7 +223,7 @@ export async function requestRelayRestart(
 		await Bun.sleep(POLL_INTERVAL_MS);
 		throwIfAborted(signal);
 		// Gone, or already replaced by another browser's host: either way the old server stopped.
-		if ((await relayInstanceAt(cdpUrl, signal)) !== before) return true;
+		if ((await relayInstanceAt(cdpUrl, token, signal)) !== before) return true;
 	}
 	return false;
 }
@@ -212,7 +233,7 @@ export const UPDATE_RELAY_EXTENSION = "Run `omp browser-relay install` and reloa
 
 /** Notice for an open through a ready relay whose extension an older omp installed (relay fixes stay inactive), or null. */
 export async function relayExtensionNotice(cdpUrl: string, signal?: AbortSignal): Promise<string | null> {
-	const response = await probeVersion(cdpUrl, signal);
+	const response = await probeVersion(cdpUrl, await relayToken(), signal);
 	if (response === null || response.status < 200 || response.status >= 300) return null;
 	const installedBy = response.body?.ompExtensionVersion;
 	if (typeof installedBy !== "string" || !isOlderOmpVersion(installedBy, VERSION)) return null;

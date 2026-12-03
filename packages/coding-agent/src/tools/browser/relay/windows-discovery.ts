@@ -42,6 +42,15 @@ $records = @(Get-ChildItem -LiteralPath $directory -File -Force | Where-Object {
 } | Sort-Object LastWriteTimeUtc -Descending)
 if (!$records.Count) { return }
 
+# The relay answers only its token: the override Windows omp honors, else the token file beside the records.
+$token = "$env:PI_BROWSER_RELAY_TOKEN".Trim()
+if (!$token) {
+  $tokenFile = Get-Item -LiteralPath ([IO.Path]::Combine([IO.Path]::GetDirectoryName($directory), 'token')) -Force -ErrorAction SilentlyContinue
+  if (!$tokenFile -or $tokenFile.PSIsContainer -or ($tokenFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+  $token = [IO.File]::ReadAllText($tokenFile.FullName).Trim()
+  if ($token -cnotmatch '\A[0-9a-f]{64}\z') { return }
+}
+
 Add-Type -AssemblyName System.Net.Http
 $handler = [Net.Http.HttpClientHandler]::new()
 $handler.UseProxy = $false
@@ -49,6 +58,7 @@ $handler.AllowAutoRedirect = $false
 $client = [Net.Http.HttpClient]::new($handler)
 $client.Timeout = [TimeSpan]::FromMilliseconds(500)
 $client.MaxResponseContentBufferSize = 65536
+$client.DefaultRequestHeaders.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
 try {
   foreach ($file in $records) {
     if ($file.Name -notmatch $recordName) { continue }

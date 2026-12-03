@@ -9,6 +9,7 @@ import type { RelaySocket } from "./bridge";
 import { publishRelayEndpoint } from "./discovery";
 import { type FromNativeHost, isOlderOmpVersion, type ToNativeHost } from "./protocol";
 import { type RelayServer, startRelayServer } from "./server";
+import { relayAuthHeaders, relayToken } from "./token";
 
 /** First pause before electing again when neither leading nor following worked. */
 const RELINK_MIN_MS = 250;
@@ -41,6 +42,8 @@ interface Upstream {
 
 /** Keep this browser linked until the extension leaves or this leader accepts a restart; the caller then exits. */
 export async function serveRelayLink(port: RelayLinkPort): Promise<void> {
+	// Leading or following, this host speaks with the same secret the relay's terminal clients present.
+	const token = await relayToken();
 	const left = Promise.withResolvers<void>();
 	let server: RelayServer | undefined;
 	let upstream: Upstream | undefined;
@@ -62,6 +65,7 @@ export async function serveRelayLink(port: RelayLinkPort): Promise<void> {
 		try {
 			server ??= startRelayServer({
 				port: port.port,
+				token,
 				log: (message, data) => logger.debug(`browser relay: ${message}`, data),
 				onRestart: restart,
 			});
@@ -95,7 +99,7 @@ export async function serveRelayLink(port: RelayLinkPort): Promise<void> {
 	/** Forward to the leader's `/ext`; null when nothing accepts the connection. */
 	const follow = async (): Promise<Upstream | null> => {
 		const ws = new WebSocket(`ws://127.0.0.1:${port.port}/ext`, {
-			headers: { Origin: `chrome-extension://${port.extensionId}` },
+			headers: { Origin: `chrome-extension://${port.extensionId}`, ...relayAuthHeaders(token) },
 		});
 		const opened = Promise.withResolvers<boolean>();
 		const ended = Promise.withResolvers<string>();

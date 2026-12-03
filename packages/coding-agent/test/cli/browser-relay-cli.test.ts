@@ -10,6 +10,7 @@ import { VERSION } from "@oh-my-pi/pi-utils/dirs";
 import { $ } from "bun";
 import { relayExtensionNotice } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
 import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
+import { relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import type { FromNativeHost, ToNativeHost } from "../../../browser-relay/extension/messages";
 
 /**
@@ -202,6 +203,7 @@ describe("omp browser-relay install", () => {
 		const settled = Promise.withResolvers<void>();
 		relay = startRelayServer({
 			port,
+			token: await relayToken(),
 			group: false,
 			installRegistryFile: dir.join("installs.json"),
 			log: message => {

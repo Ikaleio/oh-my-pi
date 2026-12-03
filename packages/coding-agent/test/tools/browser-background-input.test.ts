@@ -8,6 +8,7 @@ import { ensureChromiumExecutable } from "@oh-my-pi/pi-coding-agent/tools/browse
 import { acquireBrowser, type BrowserKind, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
 import { waitForRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
 import { startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
+import { relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import {
 	acquireTab,
 	getTabsMapForTest,
@@ -123,6 +124,7 @@ async function withRelay(run: (fixture: RelayFixture) => Promise<void>): Promise
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-background-"));
 	const server = startRelayServer({
 		port: 0,
+		token: await relayToken(),
 		group: false,
 		installRegistryFile: path.join(root, "omp", "installs.json"),
 	});

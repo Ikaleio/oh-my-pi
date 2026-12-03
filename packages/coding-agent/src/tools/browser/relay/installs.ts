@@ -21,6 +21,7 @@ import { discoverRelayEndpoints } from "./discovery";
 import { embeddedRelayExtensionBuild } from "./embedded-extension";
 import { refreshRelayNativeHost } from "./native-host-manifest";
 import { isOlderOmpVersion, type PanelInstall, RELAY_RECHECK_PATH } from "./protocol";
+import { relayAuthHeaders, relayToken } from "./token";
 
 /** Managed extension directory and the last asset version omp wrote there. */
 export interface RelayInstall {
@@ -98,10 +99,12 @@ async function recheckRelay(options: RelayInstallLocations): Promise<void> {
 	let { relayUrl } = options;
 	if (relayUrl === undefined && !options.registryFile) relayUrl = (await discoverRelayEndpoints())[0];
 	if (relayUrl == null) return;
-	await fetch(`${relayUrl.replace(/\/+$/, "")}${RELAY_RECHECK_PATH}`, {
-		method: "POST",
-		signal: AbortSignal.timeout(1_000),
-	}).catch(() => {});
+	const url = `${relayUrl.replace(/\/+$/, "")}${RELAY_RECHECK_PATH}`;
+	await relayToken()
+		.then(token =>
+			fetch(url, { method: "POST", headers: relayAuthHeaders(token), signal: AbortSignal.timeout(1_000) }),
+		)
+		.catch(() => {});
 }
 
 /** Read the shared registry without creating it, consolidating duplicate canonical paths. */

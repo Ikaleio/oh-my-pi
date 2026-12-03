@@ -4,6 +4,7 @@ import { isRecord, prompt, withTimeout } from "@oh-my-pi/pi-utils";
 import type { Browser, Page } from "puppeteer-core";
 import nativeWindowNotice from "../../prompts/tools/browser-native-window.md" with { type: "text" };
 import { probeCdpResponse } from "./attach";
+import { RELAY_TOKEN_PARAM, relayAuthHeaders } from "./relay/token";
 
 /** Longest a call waits to read where the tab's window is on screen, or for the tab list. */
 const READ_TIMEOUT_MS = 300;
@@ -167,8 +168,12 @@ export class FrontTab {
 	async read(shown = false): Promise<boolean | undefined> {
 		if (shown) this.#shown = true;
 		const read = (async () => {
-			const response = await probeCdpResponse(`http://${new URL(this.#endpoint).host}/json/list`, {
+			const endpoint = new URL(this.#endpoint);
+			// The relay's websocket URL carries the token its tab list also asks for.
+			const token = this.#source === "relay" ? endpoint.searchParams.get(RELAY_TOKEN_PARAM) : null;
+			const response = await probeCdpResponse(`http://${endpoint.host}/json/list`, {
 				timeoutMs: READ_TIMEOUT_MS,
+				headers: token === null ? undefined : relayAuthHeaders(token),
 			});
 			if (response?.status !== 200) return undefined;
 			return await this.inFront(JSON.parse(Buffer.from(response.body, "latin1").toString("utf8")));
