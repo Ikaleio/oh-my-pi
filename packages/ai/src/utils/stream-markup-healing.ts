@@ -25,6 +25,24 @@ export interface HealedToolCall {
 
 export type StreamMarkupHealingPattern = "kimi" | "dsml" | "qwen" | "thinking";
 
+/**
+ * Scanner for `pattern`'s leaked tool-call grammar (Kimi section tokens, DeepSeek
+ * DSML envelope, Qwen XML); `undefined` for `thinking`, which heals reasoning
+ * only. Shared by {@link StreamMarkupHealing} and `wrapLeakedThinkingStream`.
+ */
+export function createToolCallHealingScanner(pattern: StreamMarkupHealingPattern): InbandScanner | undefined {
+	switch (pattern) {
+		case "kimi":
+			return createInbandScanner("kimi");
+		case "dsml":
+			return createInbandScanner("xml", { xmlTagset: "dsml" });
+		case "qwen":
+			return new QwenXmlInbandScanner();
+		case "thinking":
+			return undefined;
+	}
+}
+
 export interface StreamMarkupHealingOptions {
 	readonly pattern: StreamMarkupHealingPattern;
 	/** Heal only the ` ```thinking ` reasoning fence (the thinking scanner's `fencedOnly`). */
@@ -62,14 +80,7 @@ export class StreamMarkupHealing {
 	constructor(options: StreamMarkupHealingOptions) {
 		this.#pattern = options.pattern;
 		this.#thinkingScanner = new ThinkingInbandScanner({ fencedOnly: options.fencedOnly });
-		this.#toolScanner =
-			options.pattern === "kimi"
-				? createInbandScanner("kimi")
-				: options.pattern === "dsml"
-					? createInbandScanner("xml", { xmlTagset: "dsml" })
-					: options.pattern === "qwen"
-						? new QwenXmlInbandScanner()
-						: undefined;
+		this.#toolScanner = createToolCallHealingScanner(options.pattern);
 	}
 
 	get pattern(): StreamMarkupHealingPattern {
@@ -153,11 +164,6 @@ export class StreamMarkupHealing {
 		return clean;
 	}
 
-	/** True once any configured tool-call section/envelope has fully closed. */
-	get sectionClosed(): boolean {
-		return this.#sectionTerminated;
-	}
-
 	#markSectionClosed(text: string): void {
 		if (this.#sectionTerminated || !this.#toolScanner) return;
 		if (this.#pattern === "kimi") {
@@ -218,7 +224,8 @@ export class StreamMarkupHealing {
 	}
 }
 
-function generateHealedToolCallId(): string {
+/** Id for a tool call healed out of leaked text; shaped like the OpenAI-compatible ids hosts assign. */
+export function generateHealedToolCallId(): string {
 	return `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
 }
 

@@ -15,10 +15,11 @@
  * exact models it lists.
  */
 import type { Api, Model } from "@oh-my-pi/pi-ai";
-import type { AgentSource } from "@oh-my-pi/pi-tui/tools/task";
-import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "@oh-my-pi/pi-tui/overlays/model-selector";
+import type { AgentSource } from "./task-details";
+import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../config/model-selector";
 import type { ModelRegistry } from "../config/model-registry";
 import {
+	findOpenRouterRouteVariant,
 	formatModelString,
 	formatModelStringWithRouting,
 	getModelMatchPreferences,
@@ -201,6 +202,20 @@ function isCurrent(cached: ApprovalCacheKey | undefined, settings: Settings, reg
 
 type AdvertisedGrants = Omit<PerCallModelAdvertisement, "parentModelWithheld"> & { allowlists: string[][] };
 
+/**
+ * Whether startup prompt metadata must resolve a bare operator-granted model, or expand an operator
+ * allowlist glob, against the catalog.
+ */
+export function modelGrantAdvertisementNeedsCatalog(settings: Settings): boolean {
+	const authority = settings.grantAuthority();
+	return (
+		cfgTaskPerCallModelAllow.get(authority).some(entry => /[*?]/.test(entry)) ||
+		configuredRoleGrantPatterns(authority).some(({ patterns }) =>
+			patterns.some(pattern => !/[*?]/.test(pattern) && !pattern.includes("/")),
+		)
+	);
+}
+
 const advertisementCache = new WeakMap<Settings, ApprovalCacheKey & AdvertisedGrants>();
 
 /**
@@ -312,7 +327,6 @@ function perCallModelGrantPatterns(grants: PerCallModelGrants): string[] {
 
 /** Whether the configuration grants this model; the caller has already checked chat availability. */
 function computeGranted(
-	model: Model<Api>,
 	target: string,
 	grants: PerCallModelGrants,
 	chat: Model<Api>[],
@@ -365,10 +379,13 @@ export function assertPerCallModelApproved(
 	if (granted === undefined) {
 		const chat = registry.getAvailable("chat");
 		// Unavailability is never cached: a login can make the model available without a settings change.
-		if (!chat.some(candidate => candidate.provider === model.provider && candidate.id === model.id)) {
+		if (
+			!chat.some(candidate => candidate.provider === model.provider && candidate.id === model.id) &&
+			!findOpenRouterRouteVariant(formatModelString(model), chat)
+		) {
 			throw new PerCallModelUnavailableError(`Per-call model ${target} is not an available chat model.`);
 		}
-		granted = computeGranted(model, target, grants, chat, cache.catalog);
+		granted = computeGranted(target, grants, chat, cache.catalog);
 		cache.decisions.set(target, granted);
 	}
 	if (granted) return;

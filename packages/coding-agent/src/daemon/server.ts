@@ -1,12 +1,12 @@
 /**
  * The single per-user omp daemon process (`__omp_worker_daemon`): one
- * listener, hello/token auth, control-op dispatch into the {@link UnitTable},
- * raw tunnels after `attach`, board/completion fan-out, idle exit, and in-place
- * re-exec into a newer client's build on `upgrade`.
+ * control listener with hello/token auth, dispatch into the {@link UnitTable},
+ * raw tunnels after `attach`, board/completion fan-out, a local touch broker,
+ * idle exit, and in-place re-exec into a newer client's build on `upgrade`.
  */
 import * as fs from "node:fs/promises";
-import { execReplace, FileLock, type IpcConnection, IpcServer } from "@oh-my-pi/pi-natives";
-import { isEnoent, isRecord, logger, postmortem, setProcessName } from "@oh-my-pi/pi-utils";
+import { execReplace, FileLock, type IpcConnection, IpcServer, TouchBroker } from "@oh-my-pi/pi-natives";
+import { errorMessage, isEnoent, isRecord, logger, postmortem, setProcessName } from "@oh-my-pi/pi-utils";
 import { daemonBuildId } from "./build";
 import { isSameProcess, processStartTime } from "./children";
 import type { ModuleClient, ModuleTunnel } from "./module";
@@ -19,11 +19,16 @@ import {
 	daemonLockPath,
 	daemonTcpAddress,
 	daemonTokenPath,
+	daemonTouchEndpoint,
 } from "./paths";
 import {
 	compareDaemonBuilds,
+	DAEMON_IDLE_EXIT_GRACE_ENV,
+	DAEMON_IDLE_EXIT_GRACE_MS,
 	DAEMON_PROTOCOL_VERSION,
 	DAEMON_RESUME_ENV,
+	DAEMON_RESUME_LEASE_GRACE_ENV,
+	DAEMON_RESUME_LEASE_GRACE_MS,
 	DAEMON_WORKER_ARG,
 	type DaemonEvent,
 	type DaemonHello,
@@ -35,8 +40,6 @@ import {
 import { DaemonStore } from "./store";
 import { type UnitConnection, UnitTable } from "./units";
 
-/** Grace after the last connection closes (and no unit holds the daemon) before it exits. */
-const IDLE_EXIT_GRACE_MS = 3_000;
 /** Control lines carry whole launch environments; tunnels are unframed. */
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const LISTEN_OPTIONS = { framing: "lines", maxFrameBytes: MAX_FRAME_BYTES } as const;
@@ -119,10 +122,6 @@ class DaemonConnection implements UnitConnection {
 	}
 }
 
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 function parseHello(line: string): DaemonHello {
 	const value: unknown = JSON.parse(line);
 	if (!isRecord(value) || typeof value.v !== "number" || typeof value.token !== "string" || !isRecord(value.client)) {
@@ -172,23 +171,34 @@ class Daemon {
 	#lock: FileLock;
 	readonly #store: DaemonStore;
 	readonly #units: UnitTable;
+	readonly #idleExitGraceMs: number;
 	readonly #startedAt = Date.now();
 	readonly #connections = new Set<DaemonConnection>();
 	readonly #finished = Promise.withResolvers<void>();
 	#server: IpcServer | undefined;
+	#touch: TouchBroker | undefined;
 	#idleTimer: NodeJS.Timeout | undefined;
 	/** `upgrade` or `shutdown` began: new requests are rejected. */
 	#closing = false;
 	#shutdown: Promise<void> | undefined;
 
-	constructor(token: string, lock: FileLock, store: DaemonStore, resumed: boolean) {
+	constructor(
+		token: string,
+		lock: FileLock,
+		store: DaemonStore,
+		resumed: boolean,
+		leaseGraceMs: number,
+		idleExitGraceMs: number,
+	) {
 		this.#token = token;
 		this.#lock = lock;
 		this.#store = store;
+		this.#idleExitGraceMs = idleExitGraceMs;
 		this.#units = new UnitTable({
 			store,
 			modules: DAEMON_MODULES,
 			resumed,
+			leaseGraceMs,
 			onLivenessChange: () => this.#scheduleIdleExit(),
 		});
 	}
@@ -202,6 +212,8 @@ class Daemon {
 
 	async #listen(): Promise<void> {
 		const tcp = daemonTcpAddress();
+		// A successful control handshake also signals that the local touch endpoint is ready.
+		this.#touch = await TouchBroker.listen(daemonTouchEndpoint(), this.#token, () => this.#scheduleIdleExit());
 		const accept = (connection: IpcConnection): void => this.#accept(connection);
 		this.#server = tcp
 			? await IpcServer.listenTcp(tcp.host, tcp.port, LISTEN_OPTIONS, accept)
@@ -213,6 +225,7 @@ class Daemon {
 	shutdown(): Promise<void> {
 		this.#shutdown ??= (async () => {
 			this.#closing = true;
+			this.#touch?.stopAccepting();
 			clearTimeout(this.#idleTimer);
 			this.#idleTimer = undefined;
 			try {
@@ -231,6 +244,8 @@ class Daemon {
 	async #closeTransport(): Promise<void> {
 		await this.#server?.close();
 		this.#server = undefined;
+		await this.#touch?.close();
+		this.#touch = undefined;
 		for (const connection of this.#connections) connection.connection.destroy();
 		this.#connections.clear();
 	}
@@ -354,6 +369,8 @@ class Daemon {
 				return units.release(state, request.lease);
 			case "stop":
 				return units.stop(request);
+			case "detach":
+				return units.detach(request);
 			case "restart":
 				return units.restart(request);
 			case "mode":
@@ -385,6 +402,7 @@ class Daemon {
 				return this.#upgrade(state);
 			case "shutdown":
 				this.#closing = true;
+				this.#touch?.stopAccepting();
 				return {} satisfies DaemonResults["shutdown"];
 			default: {
 				const unknown: { op: string } = request;
@@ -397,6 +415,7 @@ class Daemon {
 		const hello = state.hello;
 		if (!hello || hello.client.exe.length === 0) return { reexec: false };
 		if (compareDaemonBuilds(hello.client.build, daemonBuildId()) <= 0) return { reexec: false };
+		if (this.#touch && !this.#touch.stopIfIdle()) return { reexec: false };
 		this.#closing = true;
 		return { reexec: true };
 	}
@@ -458,9 +477,13 @@ class Daemon {
 		this.#scheduleIdleExit();
 	}
 
-	/** Exit once nothing is connected and no unit but `hold: "detached"` ones is live. */
+	#keepsDaemonAlive(): boolean {
+		return this.#connections.size > 0 || this.#touch?.active === true || this.#units.keepsDaemonAlive();
+	}
+
+	/** Exit once no control connection, touch route, or managed unit needs the daemon. */
 	#scheduleIdleExit(): void {
-		if (this.#closing || this.#connections.size > 0 || this.#units.keepsDaemonAlive()) {
+		if (this.#closing || this.#keepsDaemonAlive()) {
 			clearTimeout(this.#idleTimer);
 			this.#idleTimer = undefined;
 			return;
@@ -468,9 +491,9 @@ class Daemon {
 		if (this.#idleTimer) return;
 		this.#idleTimer = setTimeout(() => {
 			this.#idleTimer = undefined;
-			if (this.#closing || this.#connections.size > 0 || this.#units.keepsDaemonAlive()) return;
+			if (this.#closing || this.#keepsDaemonAlive() || (this.#touch && !this.#touch.stopIfIdle())) return;
 			void this.shutdown();
-		}, IDLE_EXIT_GRACE_MS);
+		}, this.#idleExitGraceMs);
 	}
 }
 
@@ -524,6 +547,12 @@ async function acquireDaemonLock(retryMs: number): Promise<FileLock | undefined>
 	}
 }
 
+/** Milliseconds from env var `name` when positive, else `fallback`. */
+function graceMsFromEnv(name: string, fallback: number): number {
+	const graceMs = Number(process.env[name]);
+	return graceMs > 0 ? graceMs : fallback;
+}
+
 /** Run the daemon until it goes idle, is shut down, or replaces itself. Returns at once when another daemon holds the lock. */
 export async function startDaemonFromEnvironment(): Promise<void> {
 	const resumed = process.env[DAEMON_RESUME_ENV] !== undefined;
@@ -541,7 +570,14 @@ export async function startDaemonFromEnvironment(): Promise<void> {
 	try {
 		const token = await readOrCreateToken();
 		store = DaemonStore.open(daemonDbPath());
-		daemon = new Daemon(token, lock, store, resumed);
+		daemon = new Daemon(
+			token,
+			lock,
+			store,
+			resumed,
+			graceMsFromEnv(DAEMON_RESUME_LEASE_GRACE_ENV, DAEMON_RESUME_LEASE_GRACE_MS),
+			graceMsFromEnv(DAEMON_IDLE_EXIT_GRACE_ENV, DAEMON_IDLE_EXIT_GRACE_MS),
+		);
 		const cancelCleanup = postmortem.register("omp-daemon", () => daemon?.shutdown());
 		try {
 			await daemon.run();

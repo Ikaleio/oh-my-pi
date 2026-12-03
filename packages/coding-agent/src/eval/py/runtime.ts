@@ -7,7 +7,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { $env, $whichAll, getPythonEnvDir } from "@oh-my-pi/pi-utils";
+import { $env, getPythonEnvDir } from "@oh-my-pi/pi-utils";
+import { systemPythonCandidates } from "./venv";
 
 const DEFAULT_ENV_ALLOWLIST = new Set([
 	"PATH",
@@ -34,6 +35,7 @@ const DEFAULT_ENV_ALLOWLIST = new Set([
 	"CONDA_PREFIX",
 	"CONDA_DEFAULT_ENV",
 	"VIRTUAL_ENV",
+	"PROTO_HOME",
 	"PYTHONPATH",
 	"LD_LIBRARY_PATH",
 ]);
@@ -99,7 +101,8 @@ function normalizeEnvKey(key: string): string {
 	return CASE_INSENSITIVE_ENV ? key.toUpperCase() : key;
 }
 
-function resolvePathKey(env: Record<string, string | undefined>): string {
+/** The key `env` stores PATH under: `PATH`, or on Windows whatever casing it already uses. */
+export function resolvePathKey(env: Record<string, string | undefined>): string {
 	if (!CASE_INSENSITIVE_ENV) return "PATH";
 	const match = Object.keys(env).find(candidate => candidate.toLowerCase() === "path");
 	return match ?? "PATH";
@@ -262,7 +265,7 @@ export function enumeratePythonRuntimes(cwd: string, baseEnv: Record<string, str
 		});
 	}
 
-	for (const systemPath of [...$whichAll("python3"), ...$whichAll("python")]) {
+	for (const systemPath of systemPythonCandidates()) {
 		push({ pythonPath: systemPath, env: { ...baseEnv } });
 	}
 
