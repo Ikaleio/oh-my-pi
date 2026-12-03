@@ -517,6 +517,14 @@ function resolvePreProfileAgentDir(
 	return isProfileDerivedAgentDir(profile ?? profileAgentDirSource, agentDirEnv) ? undefined : agentDirEnv;
 }
 
+// `bun test` never reads or writes the developer's real agent dir: their MCP servers (which a suite would spawn under a
+// temp HOME), models, credentials and sessions live there. Set in the env, so a suite that snapshots and restores
+// `process.env` restores this dir rather than the real one. Only the suite process itself: `PI_TEST_RUNTIME` children
+// get their own HOME (and so their own agent dir) from the suite.
+if (isBunTestRuntime() && Bun.env.PI_TEST_RUNTIME !== "1" && !process.env.PI_CODING_AGENT_DIR) {
+	process.env.PI_CODING_AGENT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omp-test-agent-"));
+}
+
 let activeProfile = readProfileFromEnvSafe();
 
 /**

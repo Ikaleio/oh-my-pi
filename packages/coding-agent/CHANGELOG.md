@@ -6,6 +6,7 @@
 
 - The browser relay now answers only requests that present the per-user secret in `~/.omp/browser-relay/token` (`Authorization: Bearer` or a `token` query parameter), so web pages and local processes that cannot read that file can no longer drive your Chrome through it; set `PI_BROWSER_RELAY_TOKEN` where omp cannot read that file (WSL driving Windows Chrome, a forwarded relay on another machine)
 - Repositories are untrusted by default: omp no longer loads a project's `.omp/` directory (settings, extensions, hooks, commands, agents, skills, prompts, secrets, `.omp/mcp.json`) or any project-level MCP server (`.mcp.json`, `mcp.json`, other tools' project MCP configs) unless the project is under a directory listed in `workspace.trustedProjects`, which only your global config, `--config` overlays and runtime overrides can set; a startup warning names what was skipped
+- `bun test` runs use a temporary agent dir unless `PI_CODING_AGENT_DIR` is set, so suites never read or write your real `~/.omp/agent` (your MCP servers, models, credentials, sessions)
 
 ### Added
 
