@@ -4,6 +4,7 @@ import { isMalformedToolCallName, redactSensitiveCredentials } from "./providers
 export { normalizeToolCallId } from "./providers/transform-messages";
 import type { CacheRetention, OpenAIResponsesHistoryPayload, ProviderPayload } from "./types";
 import { invalidToolCallArguments } from "./utils/tool-call-arguments";
+import { trimTrailingWhitespace } from "./utils/whitespace";
 
 type OpenAIResponsesReplayItem = ResponseInput[number];
 const NON_WHITESPACE_RE = /\S/;
@@ -650,6 +651,22 @@ function replayFunctionCallArguments(item: FunctionCallReplayItem): string {
 	return replay;
 }
 
+function trimAssistantResponsesOutputText(item: Record<string, unknown>): void {
+	if (item.type !== "message" || item.role !== "assistant" || !Array.isArray(item.content)) return;
+	let nextContent: unknown[] | undefined;
+	for (let i = 0; i < item.content.length; i++) {
+		const part = item.content[i];
+		if (!part || typeof part !== "object" || Array.isArray(part)) continue;
+		const record = part as Record<string, unknown>;
+		if (record.type !== "output_text" || typeof record.text !== "string") continue;
+		const trimmed = trimTrailingWhitespace(record.text);
+		if (trimmed === record.text) continue;
+		nextContent ??= item.content.slice();
+		nextContent[i] = { ...record, text: trimmed };
+	}
+	if (nextContent) item.content = nextContent;
+}
+
 function sanitizeOpenAIResponsesHistoryItemForReplay(
 	item: Record<string, unknown>,
 	supportsImageDetailOriginal: boolean,
@@ -671,6 +688,7 @@ function sanitizeOpenAIResponsesHistoryItemForReplay(
 		item.type === "computer_call" && typeof item.id === "string" ? "copy" : "drop-id",
 	);
 	if (item.type === "function_call") sanitizedItem.arguments = replayFunctionCallArguments(item);
+	trimAssistantResponsesOutputText(sanitizedItem);
 
 	return clampReplayItemImageDetail(
 		sanitizedItem,

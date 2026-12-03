@@ -44,6 +44,13 @@
  *    only, on the first attempt of a request; `loopGuard.toolCallReminder:
  *    false` turns it off.
  *
+ * Visible text is also watched for whitespace runaways — a model that finished
+ * but never emits EOS and keeps streaming blank lines or spaces
+ * ({@link WhitespaceLoopDetector}). Suspicious pure-whitespace deltas are held
+ * back until the run resolves; a run that trips after visible content or a tool
+ * call ends the turn cleanly on the right-trimmed content, otherwise it is cut
+ * like a loop.
+ *
  * The semantic heuristics (2, 3) judge prose only: code-shaped lines are dropped
  * before analysis because legitimate code repeats one keyword skeleton with
  * different literals, and numeric tokens are stripped during normalization.
@@ -82,11 +89,23 @@ import type {
 	Usage,
 } from "../types";
 import { AssistantMessageEventStream } from "./event-stream";
+import { isWhitespaceCharCode, trimTrailingWhitespace } from "./whitespace";
 
 /** Stable lead phrase of the guard's error message; exported for tests. The
  *  message also carries "stream stall" so the session + transport retry
  *  classifiers treat it as a transient (retryable) stop without bespoke rules. */
 export const THINKING_LOOP_ERROR_MARKER = "Thinking loop detected";
+
+/** Consecutive blank lines required before a multiline whitespace run trips cutoff. */
+export const WHITESPACE_LOOP_MIN_NEWLINES = 32;
+/** Total consecutive whitespace chars required alongside {@link WHITESPACE_LOOP_MIN_NEWLINES}. */
+export const WHITESPACE_LOOP_MIN_MULTILINE_CHARS = 128;
+/** Consecutive whitespace chars (even without newlines) that unconditionally trip cutoff. */
+export const WHITESPACE_LOOP_MIN_SINGLELINE_CHARS = 4096;
+/** Blank-line floor at which pure-whitespace deltas are buffered instead of streamed to UI. */
+const WHITESPACE_HOLD_NEWLINES = 3;
+/** Consecutive whitespace-char floor at which pure-whitespace deltas are buffered. */
+const WHITESPACE_HOLD_CHARS = 64;
 
 /** Rolling tail retained for exact suffix-cycle detection. */
 const EXACT_TAIL_WINDOW = 4096;
@@ -497,8 +516,89 @@ export class GeminiHeaderRunDetector {
 	}
 }
 
+/**
+ * O(1)-memory, allocation-free detector for degenerate whitespace-only runs in
+ * streamed assistant text (e.g. ` \n \n ...` or staircase space loops when a
+ * model fails to emit EOS after finishing a turn).
+ */
+export class WhitespaceLoopDetector {
+	#wsChars = 0;
+	#wsNewlines = 0;
+	#hasVisibleText = false;
+	#lastDeltaAllWhitespace = true;
+
+	get hasVisibleText(): boolean {
+		return this.#hasVisibleText;
+	}
+
+	get lastDeltaAllWhitespace(): boolean {
+		return this.#lastDeltaAllWhitespace;
+	}
+
+	/** Whether consecutive whitespace has grown suspicious enough to buffer pure-whitespace deltas. */
+	get shouldHold(): boolean {
+		return this.#wsNewlines >= WHITESPACE_HOLD_NEWLINES || this.#wsChars >= WHITESPACE_HOLD_CHARS;
+	}
+
+	/** Reset the current whitespace run (block boundary), preserving `hasVisibleText`. */
+	resetRun(): void {
+		this.#wsChars = 0;
+		this.#wsNewlines = 0;
+		this.#lastDeltaAllWhitespace = true;
+	}
+
+	/** Reset all state for a fresh attempt. */
+	reset(): void {
+		this.resetRun();
+		this.#hasVisibleText = false;
+	}
+
+	/**
+	 * Feed a streamed `text_delta`. Returns a human-readable reason once the
+	 * trailing whitespace run exceeds the multiline or single-line threshold;
+	 * returns `null` with zero heap allocation on normal deltas.
+	 */
+	push(delta: string): string | null {
+		const len = delta.length;
+		if (len === 0) {
+			this.#lastDeltaAllWhitespace = true;
+			return null;
+		}
+		let allWhitespace = true;
+		for (let i = 0; i < len; i++) {
+			const code = delta.charCodeAt(i);
+			if (code === 0x0a) {
+				this.#wsChars++;
+				this.#wsNewlines++;
+			} else if (isWhitespaceCharCode(code)) {
+				this.#wsChars++;
+			} else {
+				allWhitespace = false;
+				this.#wsChars = 0;
+				this.#wsNewlines = 0;
+				this.#hasVisibleText = true;
+				continue;
+			}
+			if (
+				(this.#wsNewlines >= WHITESPACE_LOOP_MIN_NEWLINES &&
+					this.#wsChars >= WHITESPACE_LOOP_MIN_MULTILINE_CHARS) ||
+				this.#wsChars >= WHITESPACE_LOOP_MIN_SINGLELINE_CHARS
+			) {
+				this.#lastDeltaAllWhitespace = allWhitespace;
+				return this.#wsNewlines >= WHITESPACE_LOOP_MIN_NEWLINES
+					? `emitted ${this.#wsChars} consecutive whitespace chars across ${this.#wsNewlines} blank lines`
+					: `emitted ${this.#wsChars} consecutive whitespace chars`;
+			}
+		}
+		this.#lastDeltaAllWhitespace = allWhitespace;
+		return null;
+	}
+}
+
 /** Loop-guard settings for one request. */
 interface GuardConfig {
+	/** The model the request runs on. */
+	model: Model<Api>;
 	/** Run the near-duplicate and progress-lexicon heuristics, not only exact cycles. */
 	semantic: boolean;
 	/** Watch visible assistant text as well as native thinking. */
@@ -551,6 +651,7 @@ export function withThinkingLoopGuard<
 	const level = loopGuardLevel(model, options);
 	if (level === "off") return dispatch(context, options);
 	const config: GuardConfig = {
+		model,
 		semantic: level === "semantic",
 		checkText: options?.loopGuard?.checkAssistantContent !== false,
 		headerRunaway: options?.loopGuard?.toolCallReminder !== false && model.identity.class === "gemini",
@@ -566,7 +667,7 @@ export function withThinkingLoopGuard<
 	const first = launch(context, options);
 	void (async () => {
 		try {
-			const cut = await pumpAttempt(first.events, outer, config);
+			const cut = await pumpAttempt(first.events, first.controller, outer, config);
 			if (!cut) return;
 			const prior = abandon(first.controller, model, cut);
 			if (caller?.aborted) {
@@ -579,7 +680,7 @@ export function withThinkingLoopGuard<
 				detail: cut.detail,
 			});
 			const next = launch(continuationContext(model, context, cut), options);
-			const again = await pumpAttempt(next.events, outer, config, prior);
+			const again = await pumpAttempt(next.events, next.controller, outer, config, prior);
 			if (!again) return;
 			logger.warn("Thinking loop detected again after continuing; failing the stream for retry.", {
 				model: model.id,
@@ -602,23 +703,36 @@ export function withThinkingLoopGuard<
  * Forward one attempt's events to `outer` until it ends or loops. A loop is
  * returned, never forwarded. A continuation's events (`prior` set) are shifted
  * behind the cut attempt by {@link behindCut}, so `outer` reads as one message.
+ *
+ * A whitespace runaway in visible text ({@link WhitespaceLoopDetector}) after
+ * visible content or a tool call is not a loop: `controller` aborts the attempt
+ * and the turn ends cleanly on its right-trimmed content. With nothing worth
+ * keeping it is returned as a loop like any other.
  */
 async function pumpAttempt(
 	inner: AssistantMessageEventStream,
+	controller: AbortController,
 	outer: AssistantMessageEventStream,
 	config: GuardConfig,
 	prior?: CutAttempt,
 ): Promise<LoopCut | undefined> {
+	const { model } = config;
 	const thinkingDetector = new ThinkingLoopDetector(config.semantic);
 	const textDetector = new ThinkingLoopDetector(config.semantic);
 	// A continuation is already the reminder: tripping again would only restart a long reasoning pass.
 	const headerDetector = config.headerRunaway && !prior ? new GeminiHeaderRunDetector() : undefined;
+	const whitespaceDetector = new WhitespaceLoopDetector();
 	let thinkingArmed = true;
 	let textArmed = config.checkText;
 	let textStarted = false;
 	// What each detector was fed; its `loopStart` indexes into it.
 	let thinking = "";
 	let text = "";
+	// Pure-whitespace text deltas withheld from `outer` once a whitespace run
+	// looks suspicious; merged into the next visible delta or flushed at a block
+	// boundary, and dropped when the run trips the cutoff.
+	let heldWhitespace = "";
+	let heldTextIndex: number | undefined;
 	// The provider's latest snapshot of this attempt, and when (wall clock,
 	// like its `timestamp`) its first delta arrived: the guard reports the
 	// attempt that tripped, not the wrapper's lifetime around retries. The
@@ -627,12 +741,26 @@ async function pumpAttempt(
 	let snapshot: AssistantMessage | undefined;
 	let attemptStart: number | undefined;
 	let firstDeltaAt: number | undefined;
+	const forward = (event: AssistantMessageEvent): void => {
+		outer.push(prior ? behindCut(event, prior) : event);
+	};
+	const dropHeldWhitespace = (): void => {
+		heldWhitespace = "";
+		heldTextIndex = undefined;
+	};
+	const flushHeldWhitespace = (partial: AssistantMessage): void => {
+		if (heldWhitespace.length === 0 || heldTextIndex === undefined) return;
+		forward({ type: "text_delta", contentIndex: heldTextIndex, delta: heldWhitespace, partial });
+		dropHeldWhitespace();
+	};
 	for await (const event of inner) {
 		const next = "partial" in event ? event.partial : event.type === "done" ? event.message : undefined;
 		if (next) {
 			if (next.timestamp !== attemptStart) {
 				attemptStart = next.timestamp;
 				firstDeltaAt = undefined;
+				whitespaceDetector.reset();
+				dropHeldWhitespace();
 			}
 			snapshot = next;
 		}
@@ -667,7 +795,10 @@ async function pumpAttempt(
 		}
 		let detail: string | null = null;
 		let inThinking = true;
-		if (event.type === "thinking_delta") {
+		if (event.type === "start") {
+			whitespaceDetector.reset();
+			dropHeldWhitespace();
+		} else if (event.type === "thinking_delta") {
 			// Re-arm after thinking_end / toolcall_start unless visible answer
 			// text has already latched the detector off. Grok/xAI Responses can
 			// keep reasoning after the first toolcall_start; those deltas still
@@ -684,19 +815,104 @@ async function pumpAttempt(
 		} else if (event.type === "text_start") {
 			// Responses emits this as soon as an empty message item is added.
 			// No visible answer text yet — do not latch the thinking detector.
+			flushHeldWhitespace(event.partial);
+			whitespaceDetector.resetRun();
 		} else if (event.type === "text_delta") {
 			if (event.delta.length > 0) {
 				thinkingArmed = false;
 				textStarted = true;
+				if (config.checkText) {
+					if (heldTextIndex !== undefined && heldTextIndex !== event.contentIndex) {
+						flushHeldWhitespace(event.partial);
+						whitespaceDetector.resetRun();
+					}
+					const wsDetail = whitespaceDetector.push(event.delta);
+					if (wsDetail) {
+						const preservedContent =
+							whitespaceDetector.hasVisibleText ||
+							event.partial.content.some(
+								block =>
+									(block.type === "text" && trimTrailingWhitespace(block.text).length > 0) ||
+									block.type === "toolCall",
+							);
+						logger.warn("Whitespace loop detected; terminating stream.", {
+							model: model.id,
+							provider: model.provider,
+							detail: wsDetail,
+							preservedContent,
+						});
+						if (!preservedContent) {
+							// Nothing visible to keep: the attempt is a loop like any other.
+							return {
+								detail: wsDetail,
+								progress: "",
+								inThinking: false,
+								notice: prompt.render(continuationPrompt, { progress: false }),
+								snapshot,
+								firstDeltaAt,
+							};
+						}
+						// Built before the abort: the provider keeps mutating its output while it tears down.
+						const finalMessage = buildWhitespaceCutoffMessage(model, event.partial, firstDeltaAt);
+						controller.abort(
+							AIError.attach(new Error("Whitespace loop detected"), AIError.create(AIError.Flag.ThinkingLoop)),
+						);
+						const activeBlock = finalMessage.content[event.contentIndex];
+						if (!whitespaceDetector.lastDeltaAllWhitespace) {
+							const visibleDelta = heldWhitespace + trimTrailingWhitespace(event.delta);
+							if (visibleDelta.length > 0) {
+								forward({
+									type: "text_delta",
+									contentIndex: event.contentIndex,
+									delta: visibleDelta,
+									partial: finalMessage,
+								});
+							}
+						}
+						dropHeldWhitespace();
+						forward({
+							type: "text_end",
+							contentIndex: event.contentIndex,
+							content: activeBlock?.type === "text" ? activeBlock.text : "",
+							partial: finalMessage,
+						});
+						forward({
+							type: "done",
+							reason: finalMessage.stopReason === "toolUse" ? "toolUse" : "stop",
+							message: finalMessage,
+						});
+						return undefined;
+					}
+				}
 			}
 			if (textArmed) {
 				text += event.delta;
 				detail = textDetector.push(event.delta);
 				inThinking = false;
 			}
+			if (!detail && config.checkText && event.delta.length > 0) {
+				if (whitespaceDetector.lastDeltaAllWhitespace && whitespaceDetector.shouldHold) {
+					heldWhitespace += event.delta;
+					heldTextIndex = event.contentIndex;
+					continue;
+				}
+				if (heldWhitespace.length > 0) {
+					const delta = heldWhitespace + event.delta;
+					dropHeldWhitespace();
+					forward({ ...event, delta });
+					if (outer.done) return undefined;
+					continue;
+				}
+			}
+		} else if (event.type === "text_end") {
+			flushHeldWhitespace(event.partial);
+			whitespaceDetector.resetRun();
 		} else if (event.type === "toolcall_start" || event.type === "toolcall_delta") {
+			flushHeldWhitespace(event.partial);
+			whitespaceDetector.resetRun();
 			textArmed = false;
 		} else if (event.type === "done") {
+			flushHeldWhitespace(event.message);
 			if (thinkingArmed) {
 				detail = thinkingDetector.flush();
 			}
@@ -704,6 +920,8 @@ async function pumpAttempt(
 				detail = textDetector.flush();
 				inThinking = false;
 			}
+		} else if (event.type === "error") {
+			dropHeldWhitespace();
 		}
 		if (detail) {
 			const progress = (
@@ -712,7 +930,7 @@ async function pumpAttempt(
 			const notice = prompt.render(continuationPrompt, { progress: progress !== "" });
 			return { detail, progress, inThinking, notice, snapshot, firstDeltaAt };
 		}
-		outer.push(prior ? behindCut(event, prior) : event);
+		forward(event);
 		if (outer.done) return undefined;
 	}
 	if (!outer.done) {
@@ -842,6 +1060,48 @@ function zeroUsage(): Usage {
 		cacheWrite: 0,
 		totalTokens: 0,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
+}
+
+/**
+ * Build a clean terminal message when a trailing whitespace loop is cut off
+ * after visible content has already been streamed. Preserves all completed
+ * blocks (right-trimming text blocks) and drops any incomplete `providerPayload`
+ * so the trimmed content is what gets persisted and replayed.
+ */
+function buildWhitespaceCutoffMessage(
+	model: Model<Api>,
+	snapshot: AssistantMessage,
+	firstDeltaAt: number | undefined,
+): AssistantMessage {
+	const now = Date.now();
+	const duration = snapshot.duration ?? now - snapshot.timestamp;
+	const ttft =
+		snapshot.ttft ?? (firstDeltaAt !== undefined ? Math.max(0, firstDeltaAt - snapshot.timestamp) : undefined);
+	const content = snapshot.content.map(block => {
+		if (block.type === "text") {
+			return { ...block, text: trimTrailingWhitespace(block.text) };
+		}
+		return { ...block };
+	});
+	const hasToolCall = content.some(block => block.type === "toolCall");
+	return {
+		role: "assistant",
+		content,
+		api: snapshot.api ?? model.api,
+		provider: snapshot.provider ?? model.provider,
+		model: snapshot.model ?? model.id,
+		usage: structuredClone(snapshot.usage),
+		stopReason: hasToolCall ? "toolUse" : "stop",
+		...(snapshot.responseId && { responseId: snapshot.responseId }),
+		...(snapshot.requestId && { requestId: snapshot.requestId }),
+		...(snapshot.upstreamProvider && { upstreamProvider: snapshot.upstreamProvider }),
+		...(snapshot.upstreamModel && { upstreamModel: snapshot.upstreamModel }),
+		...(snapshot.serviceTier && { serviceTier: snapshot.serviceTier }),
+		...(snapshot.credentialId !== undefined && { credentialId: snapshot.credentialId }),
+		duration,
+		...(ttft !== undefined && { ttft }),
+		timestamp: snapshot.timestamp ?? now,
 	};
 }
 

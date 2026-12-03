@@ -28,6 +28,7 @@ import {
 	type SyntheticUserCarrier,
 } from "../utils/block-symbols";
 import { dropReasoningDetailsEnvelopes } from "../utils/reasoning-source";
+import { trimTrailingWhitespace } from "../utils/whitespace";
 
 const enum ToolCallStatus {
 	/** A tool result has already been emitted for this tool call; later duplicates must be skipped. */
@@ -1434,14 +1435,18 @@ export function transformMessages<TApi extends Api>(
 				}
 
 				if (block.type === "text") {
-					if (isSameModel) return block;
+					// Strip trailing whitespace from historical assistant text so stray
+					// spaces/newlines at turn boundaries cannot self-reinforce across
+					// turns into runaway whitespace loops.
+					const text = trimTrailingWhitespace(block.text);
+					if (isSameModel) return text === block.text ? block : { ...block, text };
 					if (splitsInbandThinking) {
-						const split = splitInbandThinking(block.text, model);
+						const split = splitInbandThinking(text, model);
 						if (split) return split;
 					}
 					return {
 						type: "text" as const,
-						text: block.text,
+						text,
 					};
 				}
 
