@@ -24,6 +24,7 @@ import { cfgTaskMaxConcurrency } from "@oh-my-pi/pi-coding-agent/task/settings";
 import { cfgToolInterceptorRules, DEFAULT_TOOL_INTERCEPTOR_RULES } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { cfgSearxngBasicPassword, cfgSearxngEndpoint } from "@oh-my-pi/pi-coding-agent/web/settings";
 import { logger } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "../helpers/project-trust";
 import { useSettingsSandbox, writeYaml } from "../helpers/tcodingagen35-settings";
 
 const tick = () => Promise.resolve();
@@ -407,7 +408,12 @@ describe("settings registry", () => {
 		const load = async (overlay: object, agentDir = box.agentDir) => {
 			const overlayFile = box.path(`overlay-${overlays++}.yml`);
 			await writeYaml(overlayFile, overlay);
-			return Settings.loadReadOnly({ cwd: box.cwd, agentDir, configFiles: [overlayFile] });
+			return Settings.loadReadOnly({
+				cwd: box.cwd,
+				agentDir,
+				configFiles: [overlayFile],
+				overrides: trustProjects(box.cwd),
+			});
 		};
 		const merged = [rule("cargo test*", "allow"), rule("make build*", "allow"), rule("git status*", "allow")];
 

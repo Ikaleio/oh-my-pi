@@ -2,6 +2,7 @@ import type { RichTextAtom } from "@oh-my-pi/pi-wire";
 import { logger } from "@oh-my-pi/pi-utils";
 import { collectSecretIdsFromRichText } from "../atoms/transform";
 import { readSkillPromptDetails, SKILL_PROMPT_MESSAGE_TYPE } from "../session/messages";
+import { isProjectTrusted } from "../config/project-trust";
 import type { Settings } from "../config/settings";
 import type { SessionEntry } from "../session/session-entries";
 import { buildSecretObfuscator, getSecretPlaceholderKey } from "./index";
@@ -174,11 +175,13 @@ export class SessionSecrets {
 	}
 
 	async #build(namedSecrets: readonly NamedSecretEntry[]): Promise<SecretObfuscator | undefined> {
+		const cwd = this.cwd();
 		return buildSecretObfuscator({
-			cwd: this.cwd(),
+			cwd,
 			agentDir: this.agentDir,
 			keyDir: this.keyDir,
 			includeScanner: isSecretsScannerEnabled(cfgSecretsEnabled.get(this.settings)),
+			projectTrusted: isProjectTrusted(cwd, this.settings),
 			namedSecrets,
 		});
 	}

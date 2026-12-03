@@ -11,12 +11,14 @@ import {
 } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { discoverSessionExtensionPaths } from "@oh-my-pi/pi-coding-agent/sdk";
 import { getProjectAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { bindTrustedProjects, trustProjects } from "./helpers/project-trust";
 import { filterUserScoped } from "./utils/filter-user-extensions";
 
 describe("extensions discovery", () => {
 	let tempDir: TempDir;
 	let extensionsDir: string;
 	let agentDir: string;
+	let releaseTrust: () => void;
 
 	beforeEach(() => {
 		tempDir = TempDir.createSync("@pi-ext-test-");
@@ -24,8 +26,10 @@ describe("extensions discovery", () => {
 		extensionsDir = path.join(agentDir, "extensions");
 		fs.mkdirSync(extensionsDir, { recursive: true });
 		resetSettingsForTest();
+		releaseTrust = bindTrustedProjects(tempDir.path());
 	});
 	afterEach(() => {
+		releaseTrust();
 		resetSettingsForTest();
 		tempDir.removeSync();
 	});
@@ -296,7 +300,7 @@ describe("extensions discovery", () => {
 		const settings = await Settings.init({
 			inMemory: true,
 			cwd: tempDir.path(),
-			overrides: { disabledExtensions: ["extension-module:guard"] },
+			overrides: { ...trustProjects(tempDir.path()), disabledExtensions: ["extension-module:guard"] },
 		});
 		initializeWithSettings(settings);
 		const result = await discoverForTest([], true);

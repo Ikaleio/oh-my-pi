@@ -30,7 +30,7 @@ Key integration points:
          Generic helper order (`config.ts`)
 ┌───────────────────────────────────────┐
 │ 1) ~/.omp/agent                       │
-│ 2) <cwd>/.omp                         │
+│ 2) <cwd>/.omp  (trusted projects only)│
 └───────────────────────────────────────┘
                     │
                     ▼
@@ -76,7 +76,7 @@ Keybindings are the one exception: a named profile merges the default profile's 
 
 On macOS and Linux, an existing `$XDG_DATA_HOME/omp`, `$XDG_STATE_HOME/omp`, or `$XDG_CACHE_HOME/omp` can relocate the corresponding data, state, or cache paths. For a named profile, OMP uses an XDG category only when that category already contains `omp/profiles/<name>`; otherwise that category remains under `~/.omp/profiles/<name>`. Run `omp config init-xdg` before relying on XDG paths.
 
-The other source bases are not profile-scoped and load identically under every profile: the project-level base (`<cwd>/.omp`) is keyed to the working directory. Throughout this document, read `~/.omp/agent` as shorthand for the active profile's agent directory unless an environment override or XDG path is being discussed.
+The other source bases are not profile-scoped and load identically under every profile: the project-level base (`<cwd>/.omp`) is keyed to the working directory, and is read only in a trusted project (see [Project trust](#project-trust)). Throughout this document, read `~/.omp/agent` as shorthand for the active profile's agent directory unless an environment override or XDG path is being discussed.
 
 ## Important constraint
 
@@ -164,7 +164,7 @@ Effective precedence, highest first:
 1. Environment variable declared on the definition (`env: "NAME"`), parsed by the setting's type; unparseable text counts as unset. Booleans follow `parseFlag`: empty is unset, `1`/`y`/`true`/`yes`/`on` (lower or upper case) is true, any other text is false
 2. Runtime overrides: in-memory, non-persistent
 3. Config overlays: `PI_CONFIG_FILES` (platform path-list), followed by repeated `omp --config <path>` files; all are loaded as `config.yml`-style YAML for this process only
-4. Project settings: discovered via the settings capability (`settings.json` and `config.yml` from providers)
+4. Project settings: discovered via the settings capability (`settings.json` and `config.yml` from providers); read after the global and overlay layers, and only when they mark the project trusted (see [Project trust](#project-trust))
 5. Global settings: the first present file among `~/.omp/agent/config.yml` and `config.yaml`
 6. Definition default
 
@@ -256,8 +256,17 @@ Relevant keys:
 
 Native provider (`id: native`) reads native config from:
 
-- project: `<cwd>/.omp/...`
+- project: `<cwd>/.omp/...` (trusted projects only; see [Project trust](#project-trust))
 - user: `~/.omp/agent/...`
+
+### Project trust
+
+Every project is untrusted by default; the user lists trusted directories in `workspace.trustedProjects` (canonical description: [Settings → Trusted projects](./settings.md#trusted-projects)). `src/config/project-trust.ts` resolves the list from the operator layers only (global config, `PI_CONFIG_FILES` / `--config` overlays, runtime overrides), never from a project layer, and trusts `cwd` when it equals or lies below a listed directory.
+
+- `loadCapability()` sets `LoadContext.projectTrusted` from the settings bound to the top-level session (untrusted when none are bound); `LoadOptions.projectTrusted` overrides it for one load. `Settings` passes its own decision when it reads its project layer.
+- Untrusted, the native provider and every other reader of a project `.omp/` directory (including ancestor `.omp/` directories up to the repo root) skip it: settings, extensions, hooks, tools, commands, skills, rules, prompts, agents, system-prompt files, `.omp/AGENTS.md`, MCP, LSP/DAP, watchdog, secrets, skillshare locks, and project plugin installs/overrides.
+- Capabilities marked `requiresProjectTrust` (MCP) also drop `level: "project"` items from **every** provider, so `.mcp.json`, `.claude/.mcp.json`, Codex, OpenCode, and Cursor project MCP configs are skipped too.
+- Unchanged: user-level config, other tools' non-MCP project config (`.claude/` skills and commands, `.agents/`), and context files such as `AGENTS.md` / `CLAUDE.md`.
 
 ### Directory admission rules
 

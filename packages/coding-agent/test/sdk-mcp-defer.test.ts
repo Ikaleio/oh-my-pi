@@ -8,6 +8,7 @@ import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
 import type { MCPToolDefinition } from "@oh-my-pi/pi-coding-agent/mcp/types";
 import type { ExtensionFactory } from "@oh-my-pi/pi-coding-agent/sdk";
 import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { trustProjects } from "./helpers/project-trust";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 const originalAgentDir = getAgentDir();
@@ -50,7 +51,12 @@ describe("createAgentSession built-in MCP transforms", () => {
 		const { mcpManager } = await kit.create({
 			cwd: project,
 			agentDir: project,
-			settings: Settings.isolated({ "browser.enabled": false, "disassembler.backend": "none", ...values }),
+			settings: Settings.isolated({
+				...trustProjects(project),
+				"browser.enabled": false,
+				"disassembler.backend": "none",
+				...values,
+			}),
 			enableMCP: true,
 		});
 		expect([...mcpManager!.getBuiltinDrops().keys()]).toEqual(dropped);
@@ -194,7 +200,11 @@ describe("createAgentSession MCP catalog handoff", () => {
 			};
 			const session = await kit.start({
 				// A zero startup window waits for the fixture to connect, so its change lands while extensions load.
-				settings: Settings.isolated({ "mcp.enableProjectConfig": true, "mcp.startupTimeoutMs": 0 }),
+				settings: Settings.isolated({
+					...trustProjects(kit.dir.path()),
+					"mcp.enableProjectConfig": true,
+					"mcp.startupTimeoutMs": 0,
+				}),
 				hasUI: false,
 				enableMCP: true,
 				extensions: [changeToolsDuringLoad],

@@ -9,7 +9,9 @@ import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
 import * as zod from "@oh-my-pi/omptype/zod";
 import { getAgentDir, getProjectDir, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { boundSettings } from "../../capability";
 import { getConfigDirs } from "../../config";
+import { isProjectTrusted } from "../../config/project-trust";
 
 import { execCommand } from "../../exec/exec";
 import { getCodingAgentApi } from "../host-api";
@@ -108,7 +110,8 @@ export async function discoverCustomCommands(
 		}
 	}
 
-	for (const entry of getConfigDirs("commands", { cwd, existingOnly: true })) {
+	const project = isProjectTrusted(cwd, boundSettings());
+	for (const entry of getConfigDirs("commands", { cwd, project, existingOnly: true })) {
 		const source = entry.level === "user" ? "user" : "project";
 		if (!commandDirs.some(d => d.path === entry.path)) {
 			commandDirs.push({ path: entry.path, source });

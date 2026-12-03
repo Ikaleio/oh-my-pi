@@ -14,6 +14,7 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 import { cfgSkillful } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { trustProjects } from "./helpers/project-trust";
 import { cleanupTempHome } from "./helpers/temp-home-cleanup";
 
 const SKILL_DIR = path.join(".omp", "skills", "test-skill");
@@ -61,6 +62,7 @@ describe("skillful setting and /skillful session toggle", () => {
 			sessionManager: SessionManager.inMemory(tempDir),
 			modelRegistry: sharedModelRegistry,
 			settings: Settings.isolated({
+				...trustProjects(tempDir),
 				"skills.enabled": true,
 				"skills.enableClaudeProject": false,
 				"skills.enablePiUser": false,

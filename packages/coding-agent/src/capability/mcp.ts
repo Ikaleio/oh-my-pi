@@ -112,6 +112,8 @@ export const mcpCapability = defineCapability<MCPServer>({
 	key: server => server.name,
 	equivalent: isSameMCPConnection,
 	toExtensionId: server => `mcp:${server.name}`,
+	// Project MCP servers launch commands and reach endpoints the repository chose.
+	requiresProjectTrust: true,
 	validate: server => {
 		if (!server.name) return "Missing server name";
 		if (!server.command && !server.url) return "Must have command or url";

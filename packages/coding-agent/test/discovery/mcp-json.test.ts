@@ -38,7 +38,11 @@ describe("MCP config discovery", () => {
 		const json: Record<string, string> = {};
 		for (const rel in files) json[rel] = JSON.stringify({ mcpServers: files[rel] });
 		await writeFiles(tmp.path(), json);
-		const result = await loadCapability<MCPServer>(mcpCapability.id, { cwd: tmp.path(), providers: [provider] });
+		const result = await loadCapability<MCPServer>(mcpCapability.id, {
+			cwd: tmp.path(),
+			providers: [provider],
+			projectTrusted: true,
+		});
 		return new Map(result.items.map(server => [server.name, server]));
 	}
 

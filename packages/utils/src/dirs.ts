@@ -207,8 +207,8 @@ function comparablePath(inputPath: string, options?: EquivalentPathOptions): str
 	return process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
 }
 
-export function normalizePathForComparison(inputPath: string): string {
-	return comparablePath(inputPath);
+export function normalizePathForComparison(inputPath: string, options?: EquivalentPathOptions): string {
+	return comparablePath(inputPath, options);
 }
 
 /**

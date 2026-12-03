@@ -13,6 +13,7 @@ import { SKILL_PROMPT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/mes
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { discoverTitleSystemPromptFile } from "@oh-my-pi/pi-coding-agent/system-prompt";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 const cleanupDirs: string[] = [];
 
@@ -32,7 +33,12 @@ async function projectWith(file: string, content: string): Promise<string> {
 
 it("discoverTitleSystemPromptFile finds TITLE_SYSTEM.md in the project omp config directory", async () => {
 	const dir = await projectWith("TITLE_SYSTEM.md", "custom title prompt");
-	expect(discoverTitleSystemPromptFile(dir)).toBe(path.join(dir, ".omp", "TITLE_SYSTEM.md"));
+	const releaseTrust = bindTrustedProjects(dir);
+	try {
+		expect(discoverTitleSystemPromptFile(dir)).toBe(path.join(dir, ".omp", "TITLE_SYSTEM.md"));
+	} finally {
+		releaseTrust();
+	}
 });
 
 it("readPipedInput reads redirected stdin when Bun reports isTTY as undefined", async () => {
@@ -58,12 +64,15 @@ it("system prompt CLI resolution keeps a discovered SYSTEM_TEMPLATE.md raw unles
 			new ModelRegistry(authStorage),
 			Settings.isolated(),
 		);
+	// main binds its settings to discovery before building session options.
+	const releaseTrust = bindTrustedProjects(dir);
 	try {
 		const discovered = await build([]);
 		expect([discovered.systemPromptTemplate, discovered.customSystemPrompt]).toEqual(["Hello {{model}}", undefined]);
 		const literal = await build(["--system-prompt", "inline literal"]);
 		expect([literal.systemPromptTemplate, literal.customSystemPrompt]).toEqual([undefined, "inline literal"]);
 	} finally {
+		releaseTrust();
 		authStorage.close();
 	}
 });

@@ -4,7 +4,7 @@ How MCP servers are discovered, hosted, shared between sessions, exposed as tool
 
 ## Lifecycle at a glance
 
-1. **Discovery** (`loadAllMCPConfigs`) resolves server configs from capability sources and filters disabled, project-level, Exa and browser entries.
+1. **Discovery** (`loadAllMCPConfigs`) resolves server configs from capability sources and filters disabled, project-level (when `mcp.enableProjectConfig` is off; untrusted projects never contribute them, see [Trusted projects](./settings.md#trusted-projects)), Exa and browser entries.
 2. **Connect** (`MCPManager.connectServers`): for each server the session resolves credentials, asks the **MCP host** for the server's protocol era, attaches a tunnel to the server's host unit, and reads `server/discover` and `tools/list` over it.
 3. **Host** (`src/mcp/host/`, served by the daemon's `mcp` module or in-process): owns every server process and remote connection. It answers discovery and list requests from a shared store and starts a server only when a request needs it.
 4. **Startup window**: `connectServers` waits up to `mcp.startupTimeoutMs` (250 ms). Servers that answered contribute tools; the rest are merged when they are ready.
@@ -75,7 +75,7 @@ Agents mount servers from the embedded shell with `o2ctl mcp` ([bash-tool-runtim
 
 - The connect is awaited directly, outside the `mcp.startupTimeoutMs` window and with no background retry. A connect or `tools/list` failure, or an abort, leaves nothing mounted and no host lease.
 - A remote server that refuses for want of OAuth (with no `Authorization` header of its own) is authorized in an interactive session: the login page opens in a Tern browser block beside omp's pane, else in the system browser (URL also copied to the clipboard), the call waits for the login, and the mount is retried. The credential lands in the profile's url-keyed row (`reauthorizeMcpServer` with a session-owned definition), so no config file is written; `/mcp reauth <name>` works on mounts the same way. Elsewhere, or after a refused `--token`, the failure names `--token`/`--header` and `/mcp add`.
-- A mount may not take the name of a configured server; `--replace` replaces only another mount. `mountServer(name, undefined)` instead activates a configured but inactive server for this process; it never loads project servers while `mcp.enableProjectConfig` is off.
+- A mount may not take the name of a configured server; `--replace` replaces only another mount. `mountServer(name, undefined)` instead activates a configured but inactive server for this process; it never loads project servers while `mcp.enableProjectConfig` is off or the project is untrusted (not in `workspace.trustedProjects`).
 - `/mcp reload` and plugin reloads reconnect mounts after rediscovery. When config now defines the same name, the config entry wins and the mount is dropped with a warning. Project-config reconciliation, browser filtering, built-in transforms, and `disabledServers` never disconnect a mount.
 - A mount lasts until it is unmounted or the manager is disposed: `/new`, `/resume`, forks, and branches keep it (a fresh conversation's prompt advertises it). `/mcp list` shows mounts in their own section.
 

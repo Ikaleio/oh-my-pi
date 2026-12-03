@@ -2,6 +2,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { getAgentDir, isEnoent, logger, prompt } from "@oh-my-pi/pi-utils";
+import { boundSettings } from "../capability";
+import { isProjectTrusted } from "../config/project-trust";
 import { expandAtImports } from "../discovery/at-imports";
 import activeRepoWatchdogTemplate from "../prompts/advisor/active-repo-watchdog.md" with { type: "text" };
 import contextFilesTemplate from "../prompts/advisor/context-files.md" with { type: "text" };
@@ -89,11 +91,13 @@ export async function collectConfigCandidates(
 		}
 	}
 
-	// 2. Project levels (both standalone and native config .omp/): walk up from cwd to repoRoot / home
+	// 2. Project levels (both standalone and native config .omp/): walk up from cwd to repoRoot / home.
+	// An untrusted project's `.omp/` is not read.
+	const projectTrusted = isProjectTrusted(cwd, boundSettings());
 	let current = cwd;
 	while (true) {
 		for (const filename of filenames) {
-			candidates.add(path.resolve(current, ".omp", filename));
+			if (projectTrusted) candidates.add(path.resolve(current, ".omp", filename));
 			candidates.add(path.resolve(current, filename));
 		}
 		if (current === (repoRoot ?? home)) break;

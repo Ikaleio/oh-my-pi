@@ -13,16 +13,20 @@ import { loadAllMCPConfigs } from "@oh-my-pi/pi-coding-agent/mcp/config";
 import { logger } from "@oh-my-pi/pi-utils";
 import mcpSchema from "../../src/config/mcp-schema.json" with { type: "json" };
 import { useMcpTestEnv } from "../helpers/halve-mcp-command";
+import { bindTrustedProjects } from "../helpers/project-trust";
 
 const env = useMcpTestEnv();
 let originalHome: string | undefined;
+let releaseTrust: () => void;
 beforeEach(() => {
+	releaseTrust = bindTrustedProjects(env.projectDir);
 	// User-level configs under HOME must not leak into discovery.
 	originalHome = process.env.HOME;
 	process.env.HOME = env.agentDir;
 	vi.spyOn(os, "homedir").mockReturnValue(env.agentDir);
 });
 afterEach(() => {
+	releaseTrust();
 	if (originalHome === undefined) delete process.env.HOME;
 	else process.env.HOME = originalHome;
 });

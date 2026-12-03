@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
 import { describeMissingServers, getServersForFile, loadConfig } from "@oh-my-pi/pi-coding-agent/lsp/config";
 import { TempDir } from "@oh-my-pi/pi-utils";
+import { bindTrustedProjects } from "../helpers/project-trust";
 
 const SERVER = {
 	command: process.execPath,
@@ -13,7 +14,10 @@ const SERVER = {
 
 describe("nested project roots", () => {
 	let tempDir: TempDir | undefined;
+	let releaseTrust: (() => void) | undefined;
 	afterEach(() => {
+		releaseTrust?.();
+		releaseTrust = undefined;
 		tempDir?.removeSync();
 		tempDir = undefined;
 	});
@@ -21,6 +25,7 @@ describe("nested project roots", () => {
 	async function project(): Promise<string> {
 		tempDir = TempDir.createSync("@omp-lsp-nested-root-");
 		const root = tempDir.path();
+		releaseTrust = bindTrustedProjects(root);
 		await Bun.write(path.join(root, ".omp", "lsp.json"), JSON.stringify({ servers: { "xyz-ls": SERVER } }));
 		await Bun.write(path.join(root, "apps", "web", "xyz.project"), "");
 		await Bun.write(path.join(root, "apps", "web", "src", "main.xyz"), "");

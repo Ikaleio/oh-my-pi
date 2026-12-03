@@ -53,6 +53,8 @@ CustomTool.execute(toolCallId, params, onUpdate, ctx, signal)
 2. Enabled installed plugin manifests (user `~/.omp/plugins` and the active project `.omp/plugins` registry via the plugin loader; project packages shadow same-named user packages)
 3. Explicit configured paths passed to the loader
 
+Project `.omp/tools` and the project `.omp/plugins` registry are read only in a project listed in `workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects).
+
 `discoverCustomToolPaths(..., { ambient: false })` skips sources 1–2 except OMP package roots, which then list only explicit extension roots. Sessions with `disableExtensionDiscovery` (CLI `--no-extensions`) discover this way.
 
 ### Important behavior

@@ -41,7 +41,7 @@ Define custom secret entries in YAML. Two locations are checked:
 | Global  | `<active-agent-dir>/secrets.yml` (normally `~/.omp/agent/secrets.yml`) | Secrets across projects using that agent directory |
 | Project | `<cwd>/.omp/secrets.yml`                                               | Project-specific secrets                           |
 
-Project entries override global entries with matching `content`. The global location follows the session's agent directory, including named profiles and explicit SDK agent-directory overrides.
+The project file is read only when the project is listed in `workspace.trustedProjects` (see [Settings → Trusted projects](./settings.md#trusted-projects)). Project entries override global entries with matching `content`. The global location follows the session's agent directory, including named profiles and explicit SDK agent-directory overrides.
 
 ### Schema
 

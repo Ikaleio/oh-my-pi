@@ -19,6 +19,7 @@ import { VibeSessionRegistry } from "@oh-my-pi/pi-coding-agent/vibe/runtime";
 import { getSessionsDir, removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
 import { getActiveProfile, getConfigRootDir, setProfile } from "@oh-my-pi/pi-utils/dirs";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
+import { trustProjects } from "./helpers/project-trust";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
 async function withClearedSecretEnv<T>(run: () => Promise<T>): Promise<T> {
@@ -107,7 +108,10 @@ describe("createAgentSession session storage isolation", () => {
 			cwd,
 			agentDir,
 			modelRegistry: sharedModelRegistry,
-			settings: Settings.isolated(secretsYml !== undefined ? { "secrets.enabled": "on" } : {}),
+			settings: Settings.isolated({
+				...trustProjects(cwd),
+				...(secretsYml !== undefined ? { "secrets.enabled": "on" } : {}),
+			}),
 			...extra,
 		});
 		return { tempDir, cwd, agentDir, options };

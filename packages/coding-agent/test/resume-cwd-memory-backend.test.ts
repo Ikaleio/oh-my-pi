@@ -15,6 +15,7 @@ import { initTheme } from "../src/ui/theme/service";
 import { shortenPath } from "../src/utils/render-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { createModeTerminal } from "./helpers/mode-terminal";
+import { trustProjects } from "./helpers/project-trust";
 
 /** What memory does in a directory: Mnemopi starts there, Mnemopi fails to start there, or memory is off. */
 type MemoryInDirectory = "Mnemopi starts" | "Mnemopi fails" | "memory off";
@@ -92,7 +93,11 @@ describe("TUI /resume and /move into another directory with Mnemopi memory", () 
 
 		setProjectDir(sourceCwd);
 		// The TUI's applyCwdChange re-scopes the global settings; the session must hold the same instance.
-		const settings = await Settings.init({ cwd: sourceCwd, agentDir });
+		const settings = await Settings.init({
+			cwd: sourceCwd,
+			agentDir,
+			overrides: trustProjects(sourceCwd, destinationCwd),
+		});
 		const authStorage = createInMemoryAuthStorage();
 		cleanups.push(() => authStorage.close());
 		authStorage.keys.setRuntime("openai", "test-key");

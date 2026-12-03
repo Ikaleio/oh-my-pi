@@ -127,11 +127,12 @@ async function loadSshJsonFile(
 }
 async function load(ctx: LoadContext): Promise<LoadResult<SSHHost>> {
 	const candidateSources: Array<{ path: string; level: "user" | "project" }> = [
-		{ path: getSSHConfigPath("project", ctx.cwd), level: "project" },
 		{ path: getSSHConfigPath("user", ctx.cwd), level: "user" },
 		{ path: path.join(ctx.cwd, "ssh.json"), level: "project" },
 		{ path: path.join(ctx.cwd, ".ssh.json"), level: "project" },
 	];
+	// An untrusted project's `.omp/ssh.json` is not read (see LoadContext.projectTrusted).
+	if (ctx.projectTrusted) candidateSources.unshift({ path: getSSHConfigPath("project", ctx.cwd), level: "project" });
 	const uniqueSources = candidateSources.filter(
 		(source, index, arr) => arr.findIndex(candidate => candidate.path === source.path) === index,
 	);

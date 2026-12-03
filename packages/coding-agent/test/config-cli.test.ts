@@ -140,7 +140,7 @@ describe("config list --scope", () => {
 
 	it("lists the project layer of the current directory", async () => {
 		await writeConfigs(
-			"compaction:\n  enabled: false\n",
+			`compaction:\n  enabled: false\nworkspace:\n  trustedProjects: [${JSON.stringify(projectDir.path())}]\n`,
 			"defaultThinkingLevel: high\nenabledModels: [openai/gpt-5]\n",
 		);
 		expect(await listLayer("project")).toEqual({

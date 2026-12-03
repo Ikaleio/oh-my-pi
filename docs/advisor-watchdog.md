@@ -295,6 +295,8 @@ Especially watch for:
 
 Unlike native context files, watchdog discovery does not stop at the nearest project file. Multiple project watchdog files can load together.
 
+`.omp/WATCHDOG.*` candidates are read only when the project is listed in `workspace.trustedProjects` (see [Settings → Trusted projects](./settings.md#trusted-projects)); standalone `<dir>/WATCHDOG.*` files load regardless.
+
 Candidates in hidden owner directories are ignored unless the file is inside an `.omp` directory. This keeps unrelated dot-directory conventions from being picked up accidentally while still allowing `.omp/WATCHDOG.md`.
 
 ### `@` imports

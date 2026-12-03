@@ -79,6 +79,10 @@ describe("omp setup", () => {
 	posixIt("python probes the project-configured interpreter instead of the PATH interpreter", async () => {
 		const interpreter = await stubPython(path.join(cwd, "configured-python"), 0);
 		await Bun.write(path.join(cwd, ".omp", "config.yml"), `python:\n  interpreter: ${interpreter}\n`);
+		await Bun.write(
+			path.join(cwd, "agent", "config.yml"),
+			`workspace:\n  trustedProjects: [${JSON.stringify(cwd)}]\n`,
+		);
 		const result = await runSetup(cwd, ["python", "--json"]);
 		expect(result.error).toBe("");
 		expect(result.exitCode).toBe(0);

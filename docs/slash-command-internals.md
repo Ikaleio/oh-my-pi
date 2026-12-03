@@ -77,7 +77,7 @@ Search roots come from `.omp` directories:
 - project: `<cwd>/.omp/commands/*.md`
 - user: active profile agent directory `commands/*.md` (`~/.omp/agent/commands/*.md` for the default profile; `~/.omp/profiles/<name>/agent/commands/*.md` for a named profile)
 
-`getConfigDirs()` returns project first, then user, so **project native commands beat user native commands** when names collide.
+`getConfigDirs()` returns project first, then user, so **project native commands beat user native commands** when names collide. Project `.omp/` commands (markdown and TypeScript) load only in a project listed in `workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects).
 The default paths above can be relocated by `PI_CONFIG_DIR`, the default-profile `PI_CODING_AGENT_DIR`, or an SDK discovery `agentDir`; the project directory remains `.omp`.
 
 ## `omp-plugins` provider (`omp-plugins.ts`)
@@ -96,7 +96,7 @@ Controlled by `commands.enableOpencodeProject` (default `true`). Loads `<cwd>/.o
 
 ## `claude-plugins` provider (`claude-plugins.ts`)
 
-Loads roots via `listClaudePluginRoots(...)`, which reads the active OMP plugins directory's `installed_plugins.json` (profile/XDG-aware), and the nearest project `.omp/plugins/installed_plugins.json`. Disabled registry entries are excluded.
+Loads roots via `listClaudePluginRoots(...)`, which reads the active OMP plugins directory's `installed_plugins.json` (profile/XDG-aware), and the nearest project `.omp/plugins/installed_plugins.json` (trusted projects only). Disabled registry entries are excluded.
 
 For each root it normally scans `<pluginRoot>/commands/*.md`. Manifest `commands`/`slash-commands` entries can instead select directories or individual Markdown files; the first populated key wins. Command names are prefixed with the plugin name when one is present: `<plugin>:<command>`.
 
@@ -537,7 +537,7 @@ The schema applies only to structured runs: `task.structured` on, or `structured
 
 **Replacing the reviewer.** `/review` looks the agent up by name, so any task agent whose frontmatter has `name: reviewer` replaces the bundled one. The first match wins in this order:
 
-1. nearest project `.omp/agents/*.md`
+1. nearest project `.omp/agents/*.md` (trusted projects only)
 2. user `~/.omp/agent/agents/*.md`
 3. `agents/` of enabled OMP extension packages
 4. Claude marketplace plugin agents

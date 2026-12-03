@@ -10,6 +10,7 @@ import { initializeWithSettings } from "@oh-my-pi/pi-coding-agent/discovery";
 import { clearClaudePluginRootsCache } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
 import { __closeExtensionParseCacheForTests } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
 import { __resetDirsFromEnvForTests, removeSyncWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "./project-trust";
 import { restoreEnvValue } from "./settings-test-state";
 
 // setAgentDir() rewrites the agent/profile keys; restore them all so later test files see the original resolver.
@@ -57,7 +58,9 @@ export function useDiscoveryDirs(prefix: string, { isolateHome = true, settings 
 		}
 		setAgentDir(path.join(dirs.home, ".omp", "agent"));
 		if (settings)
-			releaseSettings = initializeWithSettings(await Settings.init({ inMemory: true, cwd: dirs.project }));
+			releaseSettings = initializeWithSettings(
+				await Settings.init({ inMemory: true, cwd: dirs.project, overrides: trustProjects(dirs.root) }),
+			);
 		// Settings init probes the project; drop what it cached so files written by the test are seen.
 		clearFsCache();
 	});

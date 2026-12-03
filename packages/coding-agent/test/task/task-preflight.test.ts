@@ -7,6 +7,7 @@ import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
 import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
 import type { TaskParams } from "@oh-my-pi/pi-coding-agent/task/task-details";
 import { mockDiscovery, taskResult, taskSession, taskText, testAgent, useJobManagers } from "../helpers/Ucodingagen10";
+import { bindTrustedProjects } from "../helpers/project-trust";
 
 const taskAgent = testAgent();
 
@@ -112,8 +113,9 @@ describe("task async preflight", () => {
 
 	it("names the searched agent directories, home-shortened, when the agent is unknown", async () => {
 		const home = await fs.mkdtemp(path.join(os.tmpdir(), "omp-unknown-agent-"));
+		const projectDir = path.join(home, "project");
+		const releaseTrust = bindTrustedProjects(projectDir);
 		try {
-			const projectDir = path.join(home, "project");
 			await fs.mkdir(path.join(projectDir, ".omp", "agents"), { recursive: true });
 			vi.spyOn(os, "homedir").mockReturnValue(home);
 			const tool = await TaskTool.create(createSession({ manager: manager(), cwd: projectDir }));
@@ -129,6 +131,7 @@ describe("task async preflight", () => {
 			expect(text).toContain("Searched: ~/project/.omp/agents");
 			expect(text).not.toContain(home);
 		} finally {
+			releaseTrust();
 			await fs.rm(home, { recursive: true, force: true });
 		}
 	});

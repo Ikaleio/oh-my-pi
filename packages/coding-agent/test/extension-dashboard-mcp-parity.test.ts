@@ -5,6 +5,7 @@ import { initializeWithSettings, reset as resetDiscoveryCache } from "@oh-my-pi/
 import { readMCPConfigFile, setMcpServerEnabled, setServerDisabled } from "@oh-my-pi/pi-coding-agent/mcp/config-writer";
 import { loadAllExtensions } from "@oh-my-pi/pi-coding-agent/modes/components/extensions/state-manager";
 import { __resetDirsFromEnvForTests, getMCPConfigPath, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "./helpers/project-trust";
 
 // #3827: the dashboard must honor the same disabled inputs as the MCP runtime.
 describe("MCP dashboard state", () => {
@@ -31,7 +32,7 @@ describe("MCP dashboard state", () => {
 			}),
 		);
 		await Bun.write(userPath(), JSON.stringify({ mcpServers: {}, disabledServers: ["denylisted"] }));
-		initializeWithSettings(await Settings.init({ inMemory: true, cwd }));
+		initializeWithSettings(await Settings.init({ inMemory: true, cwd, overrides: trustProjects(cwd) }));
 	});
 
 	afterEach(async () => {

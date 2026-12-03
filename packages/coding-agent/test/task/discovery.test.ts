@@ -14,6 +14,7 @@ import * as agentParser from "@oh-my-pi/pi-coding-agent/task/agents";
 import { discoverAgents } from "@oh-my-pi/pi-coding-agent/task/discovery";
 import { createAgentFileCache } from "@oh-my-pi/pi-coding-agent/task/discovery-cache";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { bindTrustedProjects } from "../helpers/project-trust";
 
 function markdown(name: string, description: string, body: string, model?: string, tools?: string): string {
 	const fields = [`name: ${name}`, `description: ${description}`];
@@ -91,14 +92,17 @@ async function writeOmpMarketplacePlugin(
 describe("discoverAgents", () => {
 	let tempHome: string;
 	let projectDir: string;
+	let releaseTrust: () => void;
 
 	beforeEach(async () => {
 		tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "omp-task-agent-discovery-"));
 		projectDir = path.join(tempHome, "project");
 		await fs.mkdir(projectDir, { recursive: true });
+		releaseTrust = bindTrustedProjects(projectDir);
 	});
 
 	afterEach(async () => {
+		releaseTrust();
 		enableProvider("omp-plugins");
 		clearOmpExtensionCliRoots();
 		await injectPluginDirRoots(tempHome, []);

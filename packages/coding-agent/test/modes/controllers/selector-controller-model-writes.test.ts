@@ -24,6 +24,7 @@ import * as modelHubModule from "../../../src/ui/overlays/pickers/model-hub";
 import type { ModelHubState } from "../../../src/ui/overlays/pickers/model-hub-state";
 import * as modelPickerModule from "../../../src/ui/overlays/pickers/model-picker";
 import { Overlays } from "../../../src/ui/shell/overlays";
+import { trustProjects } from "../../helpers/project-trust";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../../helpers/settings-test-state";
 
 const model = (id: string) => getBundledModel("anthropic", id) as Model;
@@ -125,7 +126,12 @@ describe("SelectorController model selector writes", () => {
 	/** The global settings instance (the hub's status text reads it) over a project config of `project`. */
 	async function projectSettings(project?: Record<string, unknown>, configFiles?: string[]): Promise<Settings> {
 		if (project) await Bun.write(tempDir.join(".omp", "config.yml"), YAML.stringify(project));
-		return Settings.init({ agentDir: tempDir.join("agent"), cwd: tempDir.path(), configFiles });
+		return Settings.init({
+			agentDir: tempDir.join("agent"),
+			cwd: tempDir.path(),
+			configFiles,
+			overrides: trustProjects(tempDir.path()),
+		});
 	}
 
 	it("shows and keeps the session's own level on its current model, not its role's", async () => {

@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import { clearClaudePluginRootsCache } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
 import { getEnabledPlugins } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/loader";
 import { TempDir } from "@oh-my-pi/pi-utils";
+import { bindTrustedProjects } from "./helpers/project-trust";
 import { declarePlugins, installPlugins, lockPlugins, pluginPackage } from "./helpers/Ucodingagen30";
 
 afterEach(clearClaudePluginRootsCache);
@@ -31,6 +32,7 @@ test("keeps lockfile-only directory plugins when the project has no manifest", a
 	await installPlugins(root, "project-plugin");
 	await lockPlugins(root, "project-plugin");
 
-	const plugins = await getEnabledPlugins(cwd, { home: dir.join("home") });
+	const releaseTrust = bindTrustedProjects(cwd);
+	const plugins = await getEnabledPlugins(cwd, { home: dir.join("home") }).finally(releaseTrust);
 	expect(plugins.map(plugin => [plugin.name, plugin.scope])).toContainEqual(["project-plugin", "project"]);
 });

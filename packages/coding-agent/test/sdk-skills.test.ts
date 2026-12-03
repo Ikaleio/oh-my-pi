@@ -12,6 +12,7 @@ import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
 import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { trustProjects } from "./helpers/project-trust";
 import { cleanupTempHome } from "./helpers/temp-home-cleanup";
 
 function skillsSettings(extra: Record<string, unknown> = {}): Settings {
@@ -82,7 +83,7 @@ describe("createAgentSession skills option", () => {
 			agentDir: tempDir,
 			sessionManager: SessionManager.inMemory(tempDir),
 			modelRegistry: sharedModelRegistry,
-			settings: skillsSettings(),
+			settings: skillsSettings(trustProjects(tempDir)),
 			...options,
 		});
 		sessions.push(session);

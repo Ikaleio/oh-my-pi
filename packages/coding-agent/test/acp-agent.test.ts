@@ -45,7 +45,7 @@ import { closeSessionIndex } from "@oh-my-pi/pi-coding-agent/session/session-ind
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { getConfigRootDir, setAgentDir } from "@oh-my-pi/pi-utils";
+import { getAgentDir, getConfigRootDir, setAgentDir } from "@oh-my-pi/pi-utils";
 import type {
 	AgentSideConnection,
 	ClientCapabilities,
@@ -68,6 +68,7 @@ import {
 } from "@oh-my-pi/pi-utils/acp";
 import { TOOL_NAME as DELAYED_MCP_TOOL_NAME } from "./fixtures/delayed-tool-mcp";
 import { createTestSession, disposeTestSessions, harnessDir } from "./helpers/t-agent-session-7";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 import { cfgMcpStartupTimeoutMs } from "@oh-my-pi/pi-coding-agent/mcp/settings";
 import { cfgPlanAutosave, cfgPlanAutosaveDir, cfgPlanEnabled } from "@oh-my-pi/pi-coding-agent/plan-mode/settings";
@@ -1102,6 +1103,11 @@ describe("ACP agent", () => {
 			"extensions:\n  - ./fleet\ndisabledExtensions:\n  - extension-module:hello\n",
 		);
 		cfgExtensions.set(Settings.instance, [other]);
+		// The per-project settings come from the operator config, which must trust the workspace.
+		await Bun.write(
+			path.join(getAgentDir(), "config.yml"),
+			`workspace:\n  trustedProjects: [${JSON.stringify(harness.cwdB)}]\n`,
+		);
 
 		const result = await harness.agent.extMethod("_omp/extensions", { cwd: harness.cwdB });
 		const ids = (result.extensions as Array<{ id: string }>).map(extension => extension.id);
@@ -1723,20 +1729,25 @@ describe("ACP agent", () => {
 		const agentDefinition = (version: string) =>
 			`---\nname: acp-reload-agent\ndescription: ${version}\n---\nACP reload agent.\n`;
 		await Bun.write(agentFile, agentDefinition("VERSION_ONE"));
-		const taskTool = await TaskTool.create({
-			cwd: harness.cwdA,
-			hasUI: false,
-			settings: Settings.isolated({}),
-			getSessionFile: () => null,
-			getSessionSpawns: () => "*",
-		} as unknown as ToolSession);
-		expect(taskTool.description).toContain("VERSION_ONE");
-		const created = await harness.agent.newSession({ cwd: harness.cwdA, mcpServers: [] });
+		const releaseTrust = bindTrustedProjects(harness.cwdA);
+		try {
+			const taskTool = await TaskTool.create({
+				cwd: harness.cwdA,
+				hasUI: false,
+				settings: Settings.isolated({}),
+				getSessionFile: () => null,
+				getSessionSpawns: () => "*",
+			} as unknown as ToolSession);
+			expect(taskTool.description).toContain("VERSION_ONE");
+			const created = await harness.agent.newSession({ cwd: harness.cwdA, mcpServers: [] });
 
-		await Bun.write(agentFile, agentDefinition("VERSION_TWO"));
-		await promptText(harness, created.sessionId, "/reload-plugins");
-		expect(taskTool.description).toContain("VERSION_TWO");
-		expect(taskTool.description).not.toContain("VERSION_ONE");
+			await Bun.write(agentFile, agentDefinition("VERSION_TWO"));
+			await promptText(harness, created.sessionId, "/reload-plugins");
+			expect(taskTool.description).toContain("VERSION_TWO");
+			expect(taskTool.description).not.toContain("VERSION_ONE");
+		} finally {
+			releaseTrust();
+		}
 	});
 
 	const advertisedCommands = (harness: AgentHarness, sessionId: string) =>

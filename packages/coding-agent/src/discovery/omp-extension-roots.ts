@@ -211,17 +211,18 @@ interface ConfiguredExtensions {
  * Select the persisted `extensions` array with the same array-replacement
  * precedence as `Settings`: project YAML, project legacy settings, user YAML,
  * then user legacy settings. A present user YAML config suppresses its legacy
- * migration source even when it omits `extensions`.
+ * migration source even when it omits `extensions`. An untrusted project's
+ * config is not read.
  */
 async function readConfiguredExtensions(ctx: LoadContext): Promise<ConfiguredExtensions | null> {
 	const { project, user } = scopeDirs(ctx);
 	const [projectYaml, projectSettings, userYaml, userSettings] = await Promise.all([
-		readYamlExtensions(project, PROJECT_CONFIG_FILENAMES),
-		readSettingsExtensions(path.join(project, "settings.json")),
+		ctx.projectTrusted ? readYamlExtensions(project, PROJECT_CONFIG_FILENAMES) : null,
+		ctx.projectTrusted ? readSettingsExtensions(path.join(project, "settings.json")) : null,
 		readYamlExtensions(user, MAIN_CONFIG_FILENAMES),
 		readSettingsExtensions(path.join(user, "settings.json")),
 	]);
-	if (projectYaml.entries !== null) return { entries: projectYaml.entries, level: "project" };
+	if (projectYaml && projectYaml.entries !== null) return { entries: projectYaml.entries, level: "project" };
 	if (projectSettings !== null) return { entries: projectSettings, level: "project" };
 	if (userYaml.entries !== null) return { entries: userYaml.entries, level: "user" };
 	if (userYaml.exists) return null;

@@ -85,6 +85,8 @@ omp loads extension modules from these sources:
 3. Enabled installed plugins under `~/.omp/plugins/node_modules` or a project plugin root — including npm, marketplace, and `omp plugin link` installs — via their `omp.extensions`/`pi.extensions` manifests.
 4. Explicit configured paths passed by the CLI (`omp --extension ./my-ext.ts`, also `-e`; `--hook` is treated as an alias) and by the `extensions:` setting in config.
 
+Project sources (`<cwd>/.omp/extensions/`, project hooks, `.omp/settings.json#extensions`, project plugin roots, and `extensions:` from `.omp/config.yml`) load only when the project is listed in your `workspace.trustedProjects`; see [Settings → Trusted projects](../settings.md#trusted-projects). Check from an extension with `ctx.isProjectTrusted()`.
+
 The runtime de-duplicates by resolved absolute path — first seen wins.
 
 `--no-extensions` disables ambient discovery but still permits explicit `--extension`/`--hook` paths and their bundled capabilities. For an exact module-file allowlist, repeat `--trusted-extension /absolute/path/to/module.ts`: paths must exist and be files, ambient extension discovery is disabled, and those files are not treated as package roots for sibling capability discovery. It cannot be combined with `--extension`, `-e`, or `--hook`; a trusted-module load error aborts startup. This is discovery control, not a sandbox for extension code.

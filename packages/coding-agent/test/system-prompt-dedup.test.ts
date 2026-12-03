@@ -9,6 +9,7 @@ import {
 	loadSystemPromptFiles,
 	type SystemPromptToolMetadata,
 } from "@oh-my-pi/pi-coding-agent/system-prompt";
+import { bindTrustedProjects } from "./helpers/project-trust";
 import { cleanupTempHome } from "./helpers/temp-home-cleanup";
 
 const READ_TOOL = new Map<string, SystemPromptToolMetadata>([
@@ -30,6 +31,7 @@ describe("SYSTEM.md prompt assembly", () => {
 	let tempHomeDir = "";
 	let originalHome: string | undefined;
 	let projectDir = "";
+	let releaseTrust = () => {};
 
 	beforeEach(() => {
 		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-system-prompt-"));
@@ -37,8 +39,10 @@ describe("SYSTEM.md prompt assembly", () => {
 		originalHome = process.env.HOME;
 		process.env.HOME = tempHomeDir;
 		projectDir = path.join(tempDir, "project");
+		releaseTrust = bindTrustedProjects(projectDir);
 	});
 
+	afterEach(() => releaseTrust());
 	afterEach(cleanupTempHome(() => ({ tempDir, tempHomeDir, originalHome })));
 
 	/** Writes `files` under the project dir. */

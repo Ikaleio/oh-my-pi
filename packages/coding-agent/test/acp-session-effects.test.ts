@@ -14,6 +14,7 @@ import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-sessi
 import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { createAssistantMessage, createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { trustProjects } from "./helpers/project-trust";
 
 const authStorage = createInMemoryAuthStorage();
 const modelRegistry = new ModelRegistry(authStorage);
@@ -68,6 +69,7 @@ describe("concurrent ACP sessions", () => {
 		const launchSettings = await Settings.loadIsolated({
 			cwd: launchDir.path(),
 			agentDir: launchDir.join("agent"),
+			overrides: trustProjects(projectDir.path(), offDir.path()),
 		});
 		// `omp acp` binds its launch settings the way `Settings.init` does.
 		const releaseLaunch = bindEffects(launchSettings);

@@ -9,6 +9,7 @@ import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-sessi
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 const authStorage = createInMemoryAuthStorage();
 const modelRegistry = new ModelRegistry(authStorage);
@@ -104,7 +105,12 @@ it("re-resolves the title policy in the session cwd (PR #3736)", async () => {
 	const project = dir.join("project");
 	await Bun.write(`${project}/.omp/TITLE_SYSTEM.md`, "Project-specific title policy.");
 	const createSession = recordCreation();
-	await factory(dir, { baseOptions: { titleSystemPrompt: "Launch-cwd policy" }, createSession })(project);
+	const releaseTrust = bindTrustedProjects(project);
+	try {
+		await factory(dir, { baseOptions: { titleSystemPrompt: "Launch-cwd policy" }, createSession })(project);
+	} finally {
+		releaseTrust();
+	}
 	expect(createSession.mock.calls[0]?.[0].titleSystemPrompt).toBe("Project-specific title policy.");
 });
 

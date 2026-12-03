@@ -17,7 +17,12 @@ describe("RULES.md sticky rules", () => {
 	const userRules = () => path.join(dirs.home, ".omp", "agent", "RULES.md");
 	const projectRules = () => path.join(dirs.project, ".omp", "RULES.md");
 	const loadNativeRules = (cwd = dirs.project) =>
-		loadProvider<Rule>(ruleCapability.id, "native", { cwd, home: dirs.home, repoRoot: dirs.project });
+		loadProvider<Rule>(ruleCapability.id, "native", {
+			cwd,
+			home: dirs.home,
+			repoRoot: dirs.project,
+			projectTrusted: true,
+		});
 
 	test("project RULES.md is found walking up from a sub-package cwd", async () => {
 		const subPkg = path.join(dirs.project, "packages", "app");

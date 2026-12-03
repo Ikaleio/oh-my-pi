@@ -165,14 +165,14 @@ export * from "./store";
 
 /**
  * Load secrets from project-local and global secrets.yml files.
- * Project-local entries override global entries with matching content.
+ * Project-local entries override global entries with matching content; an untrusted
+ * project's (`projectTrusted: false`) file is not read.
  */
-export async function loadSecrets(cwd: string, agentDir: string): Promise<SecretEntry[]> {
-	const projectPath = path.join(cwd, ".omp", "secrets.yml");
+export async function loadSecrets(cwd: string, agentDir: string, projectTrusted: boolean): Promise<SecretEntry[]> {
 	const globalPath = path.join(agentDir, "secrets.yml");
 
 	const globalEntries = await loadSecretsFile(globalPath);
-	const projectEntries = await loadSecretsFile(projectPath);
+	const projectEntries = projectTrusted ? await loadSecretsFile(path.join(cwd, ".omp", "secrets.yml")) : [];
 
 	if (globalEntries.length === 0) return projectEntries;
 	if (projectEntries.length === 0) return globalEntries;
@@ -251,6 +251,8 @@ export interface BuildSecretObfuscatorOptions {
 	/** Explicit agent directory for the placeholder key; otherwise use the default state directory. */
 	keyDir?: string;
 	includeScanner: boolean;
+	/** Whether `cwd`'s project is trusted to supply `.omp/secrets.yml` (`workspace.trustedProjects`); absent is untrusted. */
+	projectTrusted?: boolean;
 	/** Only secrets the user has introduced in this session. */
 	namedSecrets?: readonly NamedSecretEntry[];
 }
@@ -265,10 +267,13 @@ export async function buildSecretObfuscator({
 	agentDir,
 	keyDir,
 	includeScanner,
+	projectTrusted = false,
 	namedSecrets,
 }: BuildSecretObfuscatorOptions): Promise<SecretObfuscator | undefined> {
 	const entries = includeScanner ? collectEnvSecrets() : [];
-	if (includeScanner) entries.push(...(await logger.time("loadSecrets", loadSecrets, cwd, agentDir)));
+	if (includeScanner) {
+		entries.push(...(await logger.time("loadSecrets", loadSecrets, cwd, agentDir, projectTrusted)));
+	}
 	const placeholderKey =
 		namedSecrets?.length || secretEntriesNeedPlaceholderKey(entries)
 			? await getSecretPlaceholderKey(keyDir)

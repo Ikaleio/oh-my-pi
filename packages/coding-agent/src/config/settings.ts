@@ -59,6 +59,8 @@ import {
 // Registers every setting before any instance is read (definitions live next to their domains).
 import "./all-settings";
 import { cfgDisabledProviders, cfgModelRoles, cfgModelRoleStorage } from "./model-settings";
+import { isTrustedProjectDir, trustedProjectRoots } from "./project-trust";
+import { cfgWorkspaceTrustedProjects } from "../session/context-settings";
 import { cfgShellPath } from "../exec/settings";
 import { isLightTheme } from "../ui/theme/service";
 
@@ -1552,17 +1554,20 @@ export class Settings {
 		this.#configPolls.clear();
 	}
 
-	/** Every current config source, resolved; missing ones are polled too, so their creation is seen. */
+	/**
+	 * Every current config source, resolved; missing ones are polled too, so their creation is seen.
+	 * An untrusted project's `.omp/` is not a source.
+	 */
 	#configWatchPaths(): Set<string> {
-		const projectCwd = path.resolve(this.#cwd);
-		const projectConfigDir = getProjectAgentDir(projectCwd);
 		const files = [
 			...MAIN_CONFIG_FILENAMES.map(filename => path.join(this.#agentDir, filename)),
-			path.join(projectConfigDir, "config.yml"),
-			path.join(projectConfigDir, "settings.json"),
 			...this.#projectSourcePaths,
 			...this.#configFiles,
 		];
+		if (this.#projectTrusted(this.#cwd, this.#ownLayers())) {
+			const projectConfigDir = getProjectAgentDir(path.resolve(this.#cwd));
+			files.push(path.join(projectConfigDir, "config.yml"), path.join(projectConfigDir, "settings.json"));
+		}
 		return new Set(files.map(file => path.resolve(file)));
 	}
 
@@ -1661,12 +1666,9 @@ export class Settings {
 			cloned.#storage = this.#storage;
 			cloned.#configPath = this.#configPath;
 			cloned.#loadedGlobalSettings = this.#loadedGlobalSettings;
+			const layers = { global: this.#global, configOverlay: this.#configOverlay, overrides: this.#overrides };
 			cloned.#project = this.#persist
-				? cloned.#adoptProjectRead(await cloned.#readProjectSettings(true), {
-						global: this.#global,
-						configOverlay: this.#configOverlay,
-						overrides: this.#overrides,
-					})
+				? cloned.#adoptProjectRead(await cloned.#readProjectSettings(true, { layers }), layers)
 				: structuredClone(this.#project);
 			if (!this.#persist) cloned.#projectShellPathSource = this.#projectShellPathSource;
 			cloned.#configFiles = [...this.#configFiles];
@@ -1745,13 +1747,12 @@ export class Settings {
 			}
 			const mutationGeneration = this.#persistedMutationGeneration;
 
-			const [globalResult, projectResult, overlayResult] = await Promise.allSettled([
+			const [globalResult, overlayResult] = await Promise.allSettled([
 				this.#readExistingMainYaml(false),
-				this.#readProjectSettings(false, { rejectNewWarnings: keepLastGood }),
 				this.#readConfigOverlays(false),
 			]);
 			if (mutationGeneration !== this.#persistedMutationGeneration) continue;
-			for (const result of [globalResult, projectResult, overlayResult]) {
+			for (const result of [globalResult, overlayResult]) {
 				if (result.status === "fulfilled") continue;
 				if (!keepLastGood) throw result.reason;
 				logger.warn("Settings: keeping last good config; on-disk change failed to load", {
@@ -1799,8 +1800,23 @@ export class Settings {
 				layers = trial;
 				adopted.push(refresh);
 			}
-			if (projectResult.status === "fulfilled") {
-				const project = this.#resolveProjectRead(projectResult.value, layers);
+			// Read after the accepted global and overlay layers: they decide whether the project is
+			// trusted, so a `workspace.trustedProjects` edit applies to this reload.
+			let projectRead: ProjectSettingsDiscovery | undefined;
+			let projectError: unknown;
+			try {
+				projectRead = await this.#readProjectSettings(false, { rejectNewWarnings: keepLastGood, layers });
+			} catch (error) {
+				projectError = error;
+			}
+			if (mutationGeneration !== this.#persistedMutationGeneration) continue;
+			if (!projectRead) {
+				if (!keepLastGood) throw projectError;
+				logger.warn("Settings: keeping last good config; on-disk change failed to load", {
+					error: String(projectError),
+				});
+			} else {
+				const project = this.#resolveProjectRead(projectRead, layers);
 				this.#applyPendingProjectWrites(project.settings);
 				const source = project.sourcePaths.join(", ") || getProjectAgentDir(this.#cwd);
 				const trial: OwnLayers = { ...layers, project: project.settings };
@@ -1904,13 +1920,13 @@ export class Settings {
 		try {
 			if (normalized === this.#cwd) return;
 			await this.flush();
-			const read = this.#persist ? await this.#readProjectSettings(true, { cwd: normalized }) : undefined;
 			const layers = {
 				global: this.#global,
 				configOverlay: this.#configOverlay,
 				overrides:
 					this.#savedRuntimeModelRoleOverrides.size === 0 ? this.#overrides : this.#buildOriginalOverrides(),
 			};
+			const read = this.#persist ? await this.#readProjectSettings(true, { cwd: normalized, layers }) : undefined;
 			const project = read ? this.#resolveProjectRead(read, layers) : undefined;
 			const candidate: OwnLayers = { ...layers, project: project?.settings ?? this.#project };
 			const settledPins = this.#settlePins(candidate);
@@ -2426,20 +2442,12 @@ export class Settings {
 	// ─────────────────────────────────────────────────────────────────────────
 
 	async #load(): Promise<Settings> {
-		// Project settings discovery is independent of the persist chain, while
-		// the persist steps themselves remain sequential. Wait for both branches
-		// to settle so simultaneous failures produce one catchable error without
-		// abandoning the other rejection.
-		const [globalResult, projectResult] = await Promise.allSettled([
-			this.#persist ? this.#loadGlobalSettings() : Promise.resolve(),
-			this.#readProjectSettings(true),
-		]);
-		if (globalResult.status === "rejected") throw globalResult.reason;
-		if (projectResult.status === "rejected") throw projectResult.reason;
-
+		// The global and overlay layers decide whether the project is trusted
+		// (`workspace.trustedProjects`) and which providers feed its layer
+		// (`disabledProviders`), so the project layer is read after them.
+		if (this.#persist) await this.#loadGlobalSettings();
 		this.#configOverlay = await this.#loadConfigOverlays();
-		// Global and overlay `disabledProviders` decide which providers feed the project layer.
-		this.#project = this.#adoptProjectRead(projectResult.value);
+		this.#project = this.#adoptProjectRead(await this.#readProjectSettings(true));
 
 		// Build merged view (global → project → overrides; project wins over global)
 		this.#rebuildMerged();
@@ -2460,19 +2468,15 @@ export class Settings {
 	}
 
 	async #loadReadOnly(): Promise<Settings> {
-		const [globalResult, projectResult] = await Promise.allSettled([
-			this.#loadExistingMainYaml(),
-			this.#readProjectSettings(true),
-		]);
-		if (globalResult.status === "rejected") throw globalResult.reason;
-		if (projectResult.status === "rejected") throw projectResult.reason;
-		if (globalResult.value) {
-			this.#global = globalResult.value;
+		const global = await this.#loadExistingMainYaml();
+		if (global) {
+			this.#global = global;
 		}
 		if (this.#configPath !== null) this.#loadedGlobalSettings = structuredClone(this.#global);
 
 		this.#configOverlay = await this.#loadConfigOverlays();
-		this.#project = this.#adoptProjectRead(projectResult.value);
+		// After the layers that decide project trust, as in `#load`.
+		this.#project = this.#adoptProjectRead(await this.#readProjectSettings(true));
 		this.#rebuildMerged();
 		this.#validateAll();
 		return this;
@@ -2851,12 +2855,16 @@ export class Settings {
 	 * selects the project to read. The read leaves the project fields untouched:
 	 * the caller commits the result (`#commitProjectRead`, `warningsSeen`
 	 * included) only when it adopts the layer.
+	 *
+	 * `layers` (default: this instance's own) decide whether the project is trusted
+	 * ({@link #projectTrusted}); an untrusted project's `.omp/` is never read.
 	 */
 	async #readProjectSettings(
 		quarantineInvalid: boolean,
-		options: { rejectNewWarnings?: boolean; cwd?: string } = {},
+		options: { rejectNewWarnings?: boolean; cwd?: string; layers?: Omit<OwnLayers, "project"> } = {},
 	): Promise<ProjectSettingsDiscovery> {
 		const cwd = options.cwd ?? this.#cwd;
+		const projectTrusted = this.#projectTrusted(cwd, options.layers ?? this.#ownLayers());
 		// Resolve once: capability discovery, fs-cache invalidation, and the
 		// warning prefix below must all derive from the same absolute scope so
 		// relative cwds (e.g. ".") produce absolute provider paths that match.
@@ -2873,6 +2881,7 @@ export class Settings {
 			const result = await loadCapability(settingsCapability.id, {
 				cwd: discoveryCwd,
 				includeDisabledProviders: true,
+				projectTrusted,
 			});
 			// `loadCapability` aggregates warnings across every level, but this
 			// method only merges project items — user-level parse failures belong
@@ -2902,12 +2911,15 @@ export class Settings {
 		if (rejectedWarnings) {
 			throw new Error(`Project settings failed to parse: ${rejectedWarnings.join("; ")}`);
 		}
-		// A native config this instance moved aside reads as missing until a save recreates it;
-		// keep its last good contents, as `#saveProjectNow` does.
-		const nativeProject = quarantineInvalid
-			? await this.#loadYaml(projectConfigPath)
-			: (this.#unwrapYamlLoadResult(projectConfigPath, await this.#loadYamlIfPresent(projectConfigPath, false)) ??
-				(this.#quarantinedYamlTargets.has(projectConfigPath) ? structuredClone(this.#projectFileSettings) : {}));
+		let nativeProject: RawSettings = {};
+		if (projectTrusted) {
+			// A native config this instance moved aside reads as missing until a save recreates it;
+			// keep its last good contents, as `#saveProjectNow` does.
+			nativeProject = quarantineInvalid
+				? await this.#loadYaml(projectConfigPath)
+				: (this.#unwrapYamlLoadResult(projectConfigPath, await this.#loadYamlIfPresent(projectConfigPath, false)) ??
+					(this.#quarantinedYamlTargets.has(projectConfigPath) ? structuredClone(this.#projectFileSettings) : {}));
+		}
 		return {
 			cwd,
 			quarantineInvalid,
@@ -2980,6 +2992,18 @@ export class Settings {
 		}
 		if (nativeModelRoles !== undefined) settings = this.#deepMerge(settings, { modelRoles: nativeModelRoles });
 		return { settings, sourcePaths, shellPathSource };
+	}
+
+	/**
+	 * Whether `cwd` is a trusted project under `layers`: `workspace.trustedProjects` from the
+	 * global, `--config` overlay and runtime layers (over the overlay parent's), never a project
+	 * layer, so a repository cannot trust itself. See `config/project-trust.ts`.
+	 */
+	#projectTrusted(cwd: string, layers: Omit<OwnLayers, "project">): boolean {
+		const own = this.#mergeOwnLayers({ ...layers, project: {} });
+		const operator = this.#parent ? this.#deepMerge(this.#parent.#operatorLayers(), own) : own;
+		const roots = trustedProjectRoots(configuredValue(operator, cfgWorkspaceTrustedProjects, cwd));
+		return isTrustedProjectDir(cwd, roots);
 	}
 
 	/** Provider ids `disabledProviders` resolves to for `cwd` when `layers` are merged (over the overlay parent). */

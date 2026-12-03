@@ -23,6 +23,7 @@ import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { __resetDirsFromEnvForTests, removeSyncWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "./helpers/project-trust";
 import { cleanupTempHome } from "./helpers/temp-home-cleanup";
 
 const SKILL = "upgrade-skill";
@@ -147,8 +148,10 @@ describe("a plugin upgrade that replaces the plugin's version directory under a 
 		removeSyncWithRetries(pluginDir(version));
 	}
 
-	function skillsSettings(): Settings {
+	/** Trusts the main project as well as `cwd`: the last session's settings stay bound for every session's rediscovery. */
+	function skillsSettings(cwd: string): Settings {
 		return Settings.isolated({
+			...trustProjects(tempDir, cwd),
 			"skills.enabled": true,
 			"skills.enableClaudeProject": false,
 		});
@@ -161,7 +164,7 @@ describe("a plugin upgrade that replaces the plugin's version directory under a 
 			agentDir: tempDir,
 			sessionManager: SessionManager.inMemory(cwd),
 			modelRegistry: sharedModelRegistry,
-			settings: skillsSettings(),
+			settings: skillsSettings(cwd),
 			...(options.skills ? { skills: [...options.skills] } : {}),
 		});
 		sessions.push(session);
@@ -631,7 +634,7 @@ describe("a plugin upgrade that replaces the plugin's version directory under a 
 			task: "do work",
 			index: 0,
 			id: "upgrade-subagent",
-			settings: skillsSettings(),
+			settings: skillsSettings(tempDir),
 			modelRegistry: sharedModelRegistry,
 			enableLsp: false,
 			skills: [...parent.skills],

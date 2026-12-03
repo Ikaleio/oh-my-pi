@@ -13,6 +13,7 @@ import {
 import { discoverExtensionPaths } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { type ExtensionState, isShadowedExtension } from "@oh-my-pi/pi-coding-agent/extensibility/inventory/types";
 import { loadAllExtensions } from "@oh-my-pi/pi-coding-agent/modes/components/extensions/state-manager";
+import { trustProjects } from "../helpers/project-trust";
 import { useTempHome, writeFiles } from "../helpers/tcodingagen30-discovery-plugins";
 
 describe("disabledExtensions runtime filtering", () => {
@@ -37,7 +38,7 @@ describe("disabledExtensions runtime filtering", () => {
 		resetSettingsForTest();
 		project = path.join(ctx.home, "project");
 		await Bun.write(path.join(project, ".omp", "AGENTS.md"), "# project instructions\n");
-		const overrides = { disabledExtensions: ["context-file:project:AGENTS.md"] };
+		const overrides = { ...trustProjects(project), disabledExtensions: ["context-file:project:AGENTS.md"] };
 		initializeWithSettings(await Settings.init({ inMemory: true, cwd: project, overrides }));
 	});
 	afterEach(resetSettingsForTest);
@@ -72,7 +73,7 @@ describe("disabledExtensions runtime filtering", () => {
 		// Enabled .omp/AGENTS.md (priority 100) owns project depth 0; disable a lower-priority CLAUDE.md there.
 		await Bun.write(path.join(project, ".claude", "CLAUDE.md"), "# disabled lower-priority instructions\n");
 		const disabledIds = ["context-file:project:CLAUDE.md"];
-		initializeWithSettings(Settings.isolated({ disabledExtensions: disabledIds }));
+		initializeWithSettings(Settings.isolated({ ...trustProjects(project), disabledExtensions: disabledIds }));
 
 		const { claude, states } = await dashboardStates(disabledIds, path.join(".omp", "AGENTS.md"));
 		expect(states).toEqual(["active", "disabled"]);

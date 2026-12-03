@@ -8,8 +8,9 @@ import {
 	type TtsrScanArgs,
 	type TtsrTestArgs,
 } from "@oh-my-pi/pi-coding-agent/cli/ttsr-cli";
-import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { getProjectAgentDir, getProjectDir, removeSyncWithRetries, setProjectDir } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "../helpers/project-trust";
 
 const testTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ttsr-tests-"));
 afterAll(() => removeSyncWithRetries(testTmpDir));
@@ -169,6 +170,8 @@ describe("omp ttsr scan", () => {
 		fs.mkdirSync(projectDir, { recursive: true });
 		for (const rel in files) await Bun.write(path.join(projectDir, rel), files[rel]);
 		setProjectDir(projectDir);
+		// The command's `Settings.init({ cwd })` reuses this singleton, which trusts the project's `.omp/`.
+		await Settings.init({ cwd: projectDir, overrides: trustProjects(projectDir) });
 		const command: TtsrCommandArgs = { action: "scan", scan: { ...args, rule: rule && (await writeRule(...rule)) } };
 		return json ? runJson(command) : run(command);
 	}

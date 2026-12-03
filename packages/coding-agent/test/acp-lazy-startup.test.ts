@@ -22,11 +22,13 @@ import {
 } from "@oh-my-pi/pi-coding-agent/sdk";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import { cfgWorkspaceTrustedProjects } from "@oh-my-pi/pi-coding-agent/session/context-settings";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { cfgAsyncEnabled, cfgAsyncMaxJobs } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { type Client, ClientSideConnection, ndJsonStream, type SessionNotification } from "@oh-my-pi/pi-utils/acp";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { trustProjects } from "./helpers/project-trust";
 
 const STOP = "stop test ACP mode";
 const OPENROUTER = "openrouter/z-ai/glm-4.7";
@@ -204,7 +206,11 @@ async function acpLaunch(launchSelector: string | undefined, keys: Record<string
 	const dirs = [TempDir.createSync("@omp-acp-launch-")];
 	const launch = dirs[0];
 	if (launchSelector) await writeScope(launch.path(), launchSelector);
-	const settings = await Settings.loadIsolated({ cwd: launch.path(), agentDir: launch.join("agent") });
+	const settings = await Settings.loadIsolated({
+		cwd: launch.path(),
+		agentDir: launch.join("agent"),
+		overrides: trustProjects(launch.path()),
+	});
 	const authStorage = createInMemoryAuthStorage();
 	for (const provider in keys) authStorage.keys.setRuntime(provider, keys[provider]);
 	const sessions: LazyFakeSession[] = [];
@@ -216,6 +222,11 @@ async function acpLaunch(launchSelector: string | undefined, keys: Record<string
 		async workspace(selector?: string): Promise<string> {
 			const dir = TempDir.createSync("@omp-acp-workspace-");
 			dirs.push(dir);
+			// Workspace sessions clone the launch settings, runtime overrides included.
+			cfgWorkspaceTrustedProjects.override(
+				settings,
+				dirs.map(trusted => trusted.path()),
+			);
 			if (selector) await writeScope(dir.path(), selector);
 			return dir.path();
 		},

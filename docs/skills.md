@@ -100,6 +100,8 @@ Current registered skill providers:
 7. `opencode` (priority 55)
 8. `omp-managed` (priority 5) — auto-learn skills under `~/.omp/agent/managed-skills`, registered in `src/discovery/builtin.ts` and discovered unconditionally (only writing/nudging is gated by `autolearn.enabled`); always defers to a same-named authored skill. Each carries `x-omp-provenance` frontmatter (writing tool, created/updated, contributing sessions and projects); `/skills learned` lists them with that provenance, including shadowed ones, and `/skills forget <name>` deletes one
 
+Project `.omp/skills` (including ancestor `.omp/skills` directories) and project `.omp/skills.lock.json` load only in a project listed in `workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects). Other tools' project skills (`.claude/skills`, `.agents/skills`, …) are not gated.
+
 Capability dedup key is skill name; the first item with a given name wins in the deduped `items` view. `loadSkills()` resolves same-name collisions itself (see "Collision and duplicate handling").
 
 ### Source toggles and filtering

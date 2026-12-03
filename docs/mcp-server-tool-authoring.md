@@ -77,7 +77,11 @@ distinguish equivalent connections.
 Suppressed servers still claim their name, so a disabled higher-priority
 definition cannot fall back to a same-named lower-priority server. They do not
 shadow differently named equivalent connections. Disabling project config
-drops project entries before deduplication.
+drops project entries before deduplication. `mcpCapability` sets
+`requiresProjectTrust`, so in a project not listed in
+`workspace.trustedProjects` the capability layer drops every
+`level: "project"` server from every provider as well (see
+[Settings → Trusted projects](./settings.md#trusted-projects)).
 
 ### `.mcp.json` and related files
 

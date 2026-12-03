@@ -8,6 +8,7 @@ import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
 import { cfgDevAutoqa } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import type { TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { getProjectAgentDir, removeWithRetries } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "../../helpers/project-trust";
 import { settingsScreen, setupSettingsWindow } from "../../helpers/settings-window";
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 
@@ -86,7 +87,7 @@ describe("extra context filenames editor", () => {
 			await fs.mkdir(agentDir, { recursive: true });
 			await Bun.write(path.join(getProjectAgentDir(cwd), "config.yml"), "contextFiles:\n  extra:\n    - TEAM.md\n");
 			resetSettingsForTest();
-			await Settings.init({ cwd, agentDir });
+			await Settings.init({ cwd, agentDir, overrides: trustProjects(cwd) });
 
 			const term = mountSettingsWindow();
 			try {

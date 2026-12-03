@@ -9,6 +9,7 @@ import "@oh-my-pi/pi-coding-agent/discovery";
 import { type MCPConfigLoader, MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
 import type { MCPHttpServerConfig, MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
 import { useMcpConfigFixture } from "./helpers/Ucodingagen29";
+import { bindTrustedProjects } from "./helpers/project-trust";
 import { FakeHost, type FakeTunnel, type Message, settled } from "./mcp-host/link-fake-host";
 
 const TIMEOUT_ENV = "OMP_MCP_TIMEOUT_MS";
@@ -28,12 +29,14 @@ function loading(configs: () => Record<string, MCPServerConfig>): MCPConfigLoade
 
 describe("MCPManager runtime mounts", () => {
 	const dirs = useMcpConfigFixture();
+	let releaseTrust: () => void;
 	let host: FakeHost;
 	let answers: Record<string, Answer>;
 	let manager: MCPManager | undefined;
 	let savedTimeout: string | undefined;
 
 	beforeEach(() => {
+		releaseTrust = bindTrustedProjects(dirs.project);
 		savedTimeout = Bun.env[TIMEOUT_ENV];
 		delete Bun.env[TIMEOUT_ENV];
 		answers = {
@@ -58,6 +61,7 @@ describe("MCPManager runtime mounts", () => {
 	afterEach(async () => {
 		await manager?.disconnectAll();
 		manager = undefined;
+		releaseTrust();
 		if (savedTimeout === undefined) delete Bun.env[TIMEOUT_ENV];
 		else Bun.env[TIMEOUT_ENV] = savedTimeout;
 	});

@@ -294,7 +294,7 @@ Disabling a provider does not delete its stored credentials — re-enable it by 
 
 ## Project-specific provider control
 
-Project settings live in `<project>/.omp/config.yml`. Use them when one repository must allow or hide a different provider set than your global default:
+Project settings live in `<project>/.omp/config.yml` and load only when the project is listed in `workspace.trustedProjects` (see [Settings → Trusted projects](./settings.md#trusted-projects)). Use them when one repository must allow or hide a different provider set than your global default:
 
 ```yaml
 # <project>/.omp/config.yml

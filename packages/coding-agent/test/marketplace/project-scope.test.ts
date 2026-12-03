@@ -15,6 +15,7 @@ import { writeInstalledPluginsRegistry } from "@oh-my-pi/pi-coding-agent/extensi
 import { MarketplaceManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace/manager";
 import * as piUtils from "@oh-my-pi/pi-utils";
 import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+import { bindTrustedProjects } from "../helpers/project-trust";
 import { restoreEnvValue } from "../helpers/settings-test-state";
 
 function makeEntry(installPath: string, scope: InstalledPluginEntry["scope"] = "user"): InstalledPluginEntry {
@@ -37,6 +38,7 @@ function writeUserRegistry(registryPath: string, installPath: string): Promise<v
 describe("project registry resolution", () => {
 	let tmpDir: string;
 	let originalConfigDir: string | undefined;
+	let releaseTrust: () => void;
 	const at = (...parts: string[]) => path.join(tmpDir, ...parts);
 	const mkdirs = (...dirs: string[]) => {
 		for (const dir of dirs) fs.mkdirSync(at(dir), { recursive: true });
@@ -46,9 +48,11 @@ describe("project registry resolution", () => {
 	beforeEach(() => {
 		originalConfigDir = process.env.PI_CONFIG_DIR;
 		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-proj-scope-"));
+		releaseTrust = bindTrustedProjects(tmpDir);
 	});
 
 	afterEach(() => {
+		releaseTrust();
 		clearClaudePluginRootsCache();
 		vi.restoreAllMocks();
 		restoreEnvValue("PI_CONFIG_DIR", originalConfigDir);

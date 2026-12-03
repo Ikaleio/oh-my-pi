@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
 import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -8,6 +8,7 @@ import { cfgMcpBuiltinTransforms } from "@oh-my-pi/pi-coding-agent/mcp/settings"
 import { resolveMCPTransformContext } from "@oh-my-pi/pi-coding-agent/mcp/transforms";
 import "@oh-my-pi/pi-coding-agent/discovery";
 import { useMcpConfigFixture } from "./helpers/Ucodingagen29";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 /** Codex Desktop's entries as it writes them on macOS and Windows, plus a server that only shares the name. */
 const CODEX_CONFIG = `
@@ -23,6 +24,11 @@ command = "my-own-repl"
 
 describe("built-in MCP transforms", () => {
 	const dirs = useMcpConfigFixture();
+	let releaseTrust: () => void;
+	beforeEach(() => {
+		releaseTrust = bindTrustedProjects(dirs.project);
+	});
+	afterEach(() => releaseTrust());
 
 	async function writeJson(file: string, value: unknown): Promise<void> {
 		clearFsCache();

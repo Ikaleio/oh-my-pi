@@ -35,6 +35,7 @@ import { resetMemoryForTests } from "@oh-my-pi/pi-mnemopi";
 import { getProjectAgentDir, getProjectDir, setProjectDir, TempDir } from "@oh-my-pi/pi-utils";
 import { shortenPath } from "../src/utils/render-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { trustProjects } from "./helpers/project-trust";
 
 const MNEMOPI = { scoping: "global", autoRetain: false, noEmbeddings: true, llmMode: "none" };
 const HINDSIGHT = { apiUrl: "http://127.0.0.1:1", mentalModelsEnabled: false };
@@ -210,7 +211,11 @@ describe("AgentSession memory backend lifecycle", () => {
 		const sourceCwd = tempDir.path();
 		const destinationCwd = path.join(sourceCwd, "destination");
 		await Promise.all([writeConfig(sourceCwd, source), writeConfig(destinationCwd, destination)]);
-		settings = await Settings.loadIsolated({ cwd: sourceCwd, agentDir: path.join(sourceCwd, "agent") });
+		settings = await Settings.loadIsolated({
+			cwd: sourceCwd,
+			agentDir: path.join(sourceCwd, "agent"),
+			overrides: trustProjects(sourceCwd),
+		});
 		const current = createSession(createMemoryTools);
 		await current.applyMemoryBackend();
 		return { current, sourceCwd, destinationCwd };

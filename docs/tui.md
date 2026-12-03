@@ -21,7 +21,9 @@ If your extension/tool can run headless, guard with `ctx.hasUI` / `pi.hasUI`. RP
 
 ## Project-local TUI debug tool
 
-`.omp/tools/tui.ts` provides the repository's `tui` debug tool. `start` accepts
+`.omp/tools/tui.ts` provides the repository's `tui` debug tool; it loads only
+when the checkout is listed in `workspace.trustedProjects` (see
+[Trusted projects](./settings.md#trusted-projects)). `start` accepts
 either a TypeScript/JavaScript `file` (run with Bun; under the compiled `omp`
 binary, the `bun` on `PATH`) or an executable `bin` with separate `args`.
 Windows uses native ConPTY without requiring a POSIX shell; macOS/Linux use

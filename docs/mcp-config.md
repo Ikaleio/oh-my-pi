@@ -30,6 +30,12 @@ OMP also accepts fallback standalone files in the project root:
 
 Use `.omp/mcp.json` or `~/.omp/agent/mcp.json` when you want OMP to own the configuration. Use root `mcp.json` / `.mcp.json` only when you want a portable fallback file that other MCP clients may also read.
 
+### Project trust
+
+Project-level MCP servers — from `.omp/mcp.json`, root `mcp.json` / `.mcp.json`, and every imported tool config below — load only in a trusted project: one whose working directory is listed in (or lies below an entry of) `workspace.trustedProjects` in your own config. Every project is untrusted by default, and a project's own `.omp/config.yml` cannot add itself. Untrusted, OMP skips all project-level servers and prints one startup warning naming the skipped MCP files. User-level servers (`~/.omp/agent/mcp.json`) are unaffected. See [Settings → Trusted projects](./settings.md#trusted-projects).
+
+`mcp.enableProjectConfig` (default `true`) is an additional opt-out: project servers load only when the project is trusted **and** this setting is on.
+
 ### Imported tool configs
 
 OMP also translates these project-level tool-native sources (other tools' home-directory configs are never read):
@@ -538,7 +544,7 @@ Within OMP native config, project `.omp/mcp.json` precedes `.omp/.mcp.json`, the
 - prefer `.omp/mcp.json` or the active profile's user `mcp.json` for an OMP-specific override
 - keep names and endpoint definitions unique across tools when possible
 - use the user `disabledServers` list when a third-party config keeps reintroducing an unwanted server
-- set `mcp.enableProjectConfig: false` to exclude every project-level source before deduplication, allowing a same-named user entry to survive
+- set `mcp.enableProjectConfig: false` to exclude every project-level source before deduplication, allowing a same-named user entry to survive; an untrusted project (not in `workspace.trustedProjects`) excludes them the same way
 
 ## Troubleshooting
 
@@ -561,7 +567,7 @@ The JSON is valid, but the server may still be unreachable. Use `/mcp test <name
 
 ### The server exists in another tool's config but not in OMP
 
-Run `/mcp list`. OMP discovers many third-party MCP files, but project-level loading can also be disabled via the `mcp.enableProjectConfig` setting, and a user-level `disabledServers` entry can suppress a server by name.
+Run `/mcp list`. OMP discovers many third-party MCP files, but project-level servers load only when the project is listed in `workspace.trustedProjects` (look for the `Untrusted project` startup warning; see [Project trust](#project-trust)), project-level loading can also be disabled via the `mcp.enableProjectConfig` setting, and a user-level `disabledServers` entry can suppress a server by name.
 
 ### Codex's `node_repl` server is configured but never loads
 

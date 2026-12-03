@@ -10,6 +10,7 @@
 import { getAgentDir, isEnoent } from "@oh-my-pi/pi-utils";
 import { Args, Command, Flags } from "@oh-my-pi/pi-utils/cli";
 import { shareHelp as commandHelp } from "../cli/command-help";
+import { isProjectTrusted } from "../config/project-trust";
 import { Settings } from "../config/settings";
 import { shareSession } from "../export/share";
 import { buildSecretObfuscator } from "../secrets";
@@ -68,6 +69,7 @@ export default class Share extends Command {
 						cwd,
 						agentDir: getAgentDir(),
 						includeScanner: isSecretsScannerEnabled(mode),
+						projectTrusted: isProjectTrusted(cwd, settings),
 					})
 				: undefined;
 

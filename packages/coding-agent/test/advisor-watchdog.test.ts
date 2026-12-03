@@ -10,6 +10,7 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { discoverWatchdogFiles } from "../src/advisor/watchdog";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 describe("advisor watchdog prompt discovery", () => {
 	it("appends WATCHDOG.md and active child repo context to the advisor prompt", async () => {
@@ -81,7 +82,13 @@ describe("advisor watchdog prompt discovery", () => {
 		]) {
 			await Bun.write(path.join(dir, "WATCHDOG.md"), body);
 		}
-		const dump = (await discoverWatchdogFiles(child, agent)).join("\n\n");
+		const releaseTrust = bindTrustedProjects(cwd);
+		let dump: string;
+		try {
+			dump = (await discoverWatchdogFiles(child, agent)).join("\n\n");
+		} finally {
+			releaseTrust();
+		}
 		expect(dump).toContain("Especially pay attention to:");
 		expect(dump).toContain("<attention>");
 		expect(dump).toContain("</attention>");

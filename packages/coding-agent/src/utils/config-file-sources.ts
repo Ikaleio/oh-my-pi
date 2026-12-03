@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { boundSettings } from "../capability";
 import { getConfigDirPaths } from "../config";
+import { isProjectTrusted } from "../config/project-trust";
 import { type ClaudePluginRoot, getPreloadedPluginRoots } from "../discovery/helpers";
 
 /** Turns raw file content (from `filePath`) into a config, or `null` to skip the file. */
@@ -54,7 +56,9 @@ export function configFileSources<T>(
 
 	addDir(cwd);
 
-	for (const dir of getConfigDirPaths("", { user: false, project: true, cwd })) addDir(dir);
+	// An untrusted project's `.omp/` is not read.
+	const project = isProjectTrusted(cwd, boundSettings());
+	for (const dir of getConfigDirPaths("", { user: false, project, cwd })) addDir(dir);
 
 	for (const dir of getConfigDirPaths("", { user: true, project: false })) addDir(dir);
 

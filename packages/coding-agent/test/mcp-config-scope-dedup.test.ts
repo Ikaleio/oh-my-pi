@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { loadAllMCPConfigs } from "@oh-my-pi/pi-coding-agent/mcp/config";
 import "@oh-my-pi/pi-coding-agent/discovery";
 import { useMcpConfigFixture } from "./helpers/Ucodingagen29";
+import { bindTrustedProjects } from "./helpers/project-trust";
 import { TempDir } from "@oh-my-pi/pi-utils";
 
 const CONNECTION = { type: "http", url: "https://mcp.example/mcp" } as const;
@@ -15,6 +16,11 @@ async function writeMcpJson(dir: string, servers: Record<string, unknown>): Prom
 
 describe("MCP scope filtering precedes connection-equivalence deduplication", () => {
 	const dirs = useMcpConfigFixture();
+	let releaseTrust: () => void;
+	beforeEach(() => {
+		releaseTrust = bindTrustedProjects(dirs.project);
+	});
+	afterEach(() => releaseTrust());
 
 	const enabled = CONNECTION;
 	const disabled = { ...CONNECTION, enabled: false };

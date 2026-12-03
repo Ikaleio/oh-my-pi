@@ -22,6 +22,26 @@ export const cfgWorkspaceAdditionalDirectories = register({
 	},
 });
 
+/**
+ * Directories whose projects may load repository-provided omp config. Read through
+ * `cfgTrustedProjectRoots` (`config/project-trust.ts`): a project layer never trusts itself.
+ */
+export const cfgWorkspaceTrustedProjects = register({
+	id: "workspace.trustedProjects",
+	type: "array",
+	default: EMPTY_STRING_ARRAY,
+	ui: {
+		tab: "context",
+		group: "General",
+		label: "Trusted Projects",
+		editor: "json",
+		description:
+			'Projects allowed to load their own omp config: the project .omp/ directory (settings, extensions, skills, rules, hooks, tools, commands, agents, plugins, SYSTEM.md, …) and project-level MCP servers from any source. A session is trusted when its working directory is a listed directory or lies below one. JSON list of absolute or ~-relative paths, e.g. ["~/code/my-repo"]; relative entries are ignored. Read from your own config only: project settings cannot set this. Takes effect for new sessions.',
+		// The editor writes the global layer; hide it while a project layer supplies a (disregarded) list.
+		condition: "trustedProjectsNotProject",
+	},
+});
+
 /** Built-in context filenames. Listing them in `contextFiles.extra` would load a second copy or bypass one-per-depth shadowing. */
 const BUILTIN_CONTEXT_FILE_NAMES: Record<string, true> = {
 	"agents.md": true,

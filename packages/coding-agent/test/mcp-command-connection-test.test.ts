@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
 import * as mcpClient from "@oh-my-pi/pi-coding-agent/mcp/client";
 import * as mcpConfigWriter from "@oh-my-pi/pi-coding-agent/mcp/config-writer";
@@ -12,6 +12,7 @@ import {
 	createMcpManagerStub,
 	renderTranscript,
 } from "./helpers/interactive-mode-context";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 const GITHUB: MCPStdioServerConfig = { type: "stdio", command: "github-mcp-server", args: ["serve"] };
 const CANCELLED = `Cancelled MCP test for "github"`;
@@ -51,10 +52,13 @@ const transcript = (ctx: InteractiveModeContext) => renderTranscript(ctx, 80).jo
 
 describe("interactive /mcp test", () => {
 	const env = useMcpTestEnv();
+	let releaseTrust: () => void;
 
 	beforeEach(async () => {
+		releaseTrust = bindTrustedProjects(env.projectDir);
 		await writeMcpConfig(path.join(env.projectDir, ".mcp.json"), { mcpServers: { github: GITHUB } });
 	});
+	afterEach(() => releaseTrust());
 
 	it("tests a discovered server and keeps its advertised Esc cancellation grace", async () => {
 		vi.useFakeTimers();

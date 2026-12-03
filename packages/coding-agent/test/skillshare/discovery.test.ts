@@ -16,6 +16,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/skillshare/manifest";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
 import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { bindTrustedProjects } from "../helpers/project-trust";
 
 function lockEntry(scope: string, name: string, version: string) {
 	return {
@@ -38,6 +39,7 @@ describe("skillshare discovery provider", () => {
 	let tempHome: string;
 	let project: string;
 	let originalAgentDir: string;
+	let releaseTrust: () => void;
 
 	beforeEach(async () => {
 		originalAgentDir = getAgentDir();
@@ -46,9 +48,11 @@ describe("skillshare discovery provider", () => {
 		await fs.mkdir(path.join(project, ".git"), { recursive: true });
 		vi.spyOn(os, "homedir").mockReturnValue(tempHome);
 		setAgentDir(path.join(tempHome, ".omp", "agent"));
+		releaseTrust = bindTrustedProjects(tempHome);
 	});
 
 	afterEach(async () => {
+		releaseTrust();
 		clearFsCache();
 		vi.restoreAllMocks();
 		setAgentDir(originalAgentDir);
@@ -94,7 +98,7 @@ describe("skillshare discovery provider", () => {
 			if (homeBoundary) await installed(path.join(tempHome, ".omp"), "home-root", "mallory");
 			if (scenario === "foreign user") await installed(path.join(foreign, ".omp"), "foreign", "mallory");
 
-			const result = await loadSkillshareSkills({ cwd, home: tempHome, repoRoot, agentDir });
+			const result = await loadSkillshareSkills({ cwd, home: tempHome, repoRoot, agentDir, projectTrusted: true });
 			const expected: string[][] = [];
 			if (scenario !== "home") expected.push(["local", "project"]);
 			if (scenario !== "temp ceiling") expected.push(["user", "user"]);
@@ -108,7 +112,12 @@ describe("skillshare discovery provider", () => {
 		const pdfDir = await storeSkill("alice", "pdf-tools", "1.2.0", "PDF helpers");
 		const reviewDir = await installed(getAgentDir(), "review", "bob", "2.0.0");
 		await storeSkill("alice", "gone", "0.0.9", "Old");
-		const result = await loadSkillshareSkills({ cwd: project, home: tempHome, repoRoot: project });
+		const result = await loadSkillshareSkills({
+			cwd: project,
+			home: tempHome,
+			repoRoot: project,
+			projectTrusted: true,
+		});
 		expect(result.items.map(skill => [skill.name, skill.level, skill._source.origin, skill.path])).toEqual([
 			[
 				"pdf-tools",

@@ -8,6 +8,7 @@ import { cfgSearxngEndpoint } from "@oh-my-pi/pi-coding-agent/web/settings";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { SettingsWindow } from "../../src/ui/overlays/settings/settings";
+import { trustProjects } from "../helpers/project-trust";
 import { readYaml, useSettingsSandbox, writeYaml } from "../helpers/tcodingagen35-settings";
 
 const restoreTheme = currentTheme();
@@ -61,7 +62,7 @@ it.each([
 			JSON.stringify({ task: { perCallModelAllow: ["mock/target"] } }),
 		);
 	}
-	const current = await Settings.init({ cwd: box.cwd, agentDir: box.agentDir });
+	const current = await Settings.init({ cwd: box.cwd, agentDir: box.agentDir, overrides: trustProjects(box.cwd) });
 	expect(cfgTaskPerCallModelAllow.provenance(current)).toBe(layer);
 	const entry = createSettingsHost().entries.find(candidate => candidate.path === "task.perCallModelAllow");
 	expect(entry?.condition?.()).toBe(shown);

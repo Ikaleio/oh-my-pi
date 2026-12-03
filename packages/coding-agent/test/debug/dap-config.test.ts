@@ -14,6 +14,7 @@ import {
 } from "../../src/dap/config";
 import { injectPluginDirRoots } from "../../src/discovery/helpers";
 import { cleanupTempDirs, tempDir } from "../helpers/tcodingagen38";
+import { bindTrustedProjects } from "../helpers/project-trust";
 
 const ORIGINAL_ENV = {
 	OMP_PLUGIN_DIR: process.env.OMP_PLUGIN_DIR,
@@ -105,7 +106,13 @@ describe("DAP adapter configuration", () => {
 			].join("\n"),
 		});
 
-		const selected = selectLaunchAdapter("Main.kt", cwd);
+		const releaseTrust = bindTrustedProjects(cwd);
+		let selected: LaunchAdapterSelection;
+		try {
+			selected = selectLaunchAdapter("Main.kt", cwd);
+		} finally {
+			releaseTrust();
+		}
 		if (selected.kind !== "adapter") throw new Error("expected the YAML adapter");
 		expect(selected.adapter.name).toBe("yaml-kotlin");
 		expect(selected.adapter.launchDefaults).toEqual({ request: "launch", projectRoot: "." });

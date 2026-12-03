@@ -67,6 +67,7 @@ import {
 	tryResolveExplicitProviderCliModel,
 } from "./config/model-resolver";
 import { ModelsConfigFile } from "./config/models-config";
+import { isProjectTrusted } from "./config/project-trust";
 import { modelSpeedError, serviceTierSettingToTier } from "./config/service-tier";
 import { all, combine, type ProtocolHost } from "./config/registry";
 import { Settings, settings } from "./config/settings";
@@ -78,6 +79,7 @@ import {
 	resolveActiveProjectRegistryPath,
 } from "./discovery/helpers";
 import { injectOmpExtensionCliRoots } from "./discovery/omp-extension-roots";
+import { describeSkippedProjectConfig } from "./discovery/project-trust-notice";
 import { aggregateExtensionFlags } from "./extensibility/extensions/flags";
 import { formatExtensionLoadNotifications } from "./extensibility/extensions/load-errors";
 import {
@@ -1520,8 +1522,10 @@ export async function buildSessionOptions(
 		parsed.systemPromptTemplate ?? (discoveredOverride?.kind === "template" ? discoveredOverride.path : undefined);
 	const appendPromptSource =
 		parsed.appendSystemPrompt ??
-		findConfigFile("APPEND_SYSTEM.md", { user: false }) ??
-		findConfigFile("APPEND_SYSTEM.md", { user: true });
+		(isProjectTrusted(cwd ?? getProjectDir(), activeSettings)
+			? findConfigFile("APPEND_SYSTEM.md", { user: false, cwd })
+			: undefined) ??
+		findConfigFile("APPEND_SYSTEM.md", { project: false });
 	const titleSystemPromptSource = discoverTitleSystemPromptFile(cwd);
 	const [resolvedSystemPrompt, resolvedAppendPrompt, titleSystemPrompt, resolvedSystemPromptTemplate] =
 		await Promise.all([
@@ -1800,10 +1804,6 @@ export async function runRootCommand(
 		const rpcInput = isRpcMode(mode) ? claimRpcInput() : undefined;
 
 		const home = os.homedir();
-		const pluginPreloadPromise = parsedArgs.pluginDirs?.length
-			? logger.time("injectPluginDirRoots", injectPluginDirRoots, home, parsedArgs.pluginDirs, getProjectDir())
-			: logger.time("preloadPluginRoots", preloadPluginRoots, home, getProjectDir());
-		pluginPreloadPromise.catch(() => {});
 
 		// Trusted files load as exact module paths, never as package roots with implicitly discovered siblings.
 		if (!parsedArgs.trustedExtensions?.length) {
@@ -1888,6 +1888,11 @@ export async function runRootCommand(
 		if (parsedArgs.noTitle || isRpcMode(parsedArgs.mode) || parsedArgs.mode === "acp") Bun.env.PI_NO_TITLE = "1";
 
 		logger.time("initializeWithSettings", initializeWithSettings, settingsInstance);
+		// After binding: whether the project's plugin registry loads follows `workspace.trustedProjects`.
+		const pluginPreloadPromise = parsedArgs.pluginDirs?.length
+			? logger.time("injectPluginDirRoots", injectPluginDirRoots, home, parsedArgs.pluginDirs, getProjectDir())
+			: logger.time("preloadPluginRoots", preloadPluginRoots, home, getProjectDir());
+		pluginPreloadPromise.catch(() => {});
 
 		let presetThinkingLevel: ConfiguredThinkingLevel | undefined;
 		if (parsedArgs.preset !== undefined) {
@@ -2148,6 +2153,18 @@ export async function runRootCommand(
 				});
 				startupNotice(pendingToolWarning);
 			}
+		}
+		// Every mode starts here: name the project config `workspace.trustedProjects` kept out.
+		try {
+			const skippedProjectConfig = await logger.time(
+				"describeSkippedProjectConfig",
+				describeSkippedProjectConfig,
+				cwd,
+				settingsInstance,
+			);
+			if (skippedProjectConfig) startupWarning(skippedProjectConfig);
+		} catch (error) {
+			logger.warn("Could not check for skipped project config", { cwd, error: String(error) });
 		}
 		await pluginPreloadPromise;
 

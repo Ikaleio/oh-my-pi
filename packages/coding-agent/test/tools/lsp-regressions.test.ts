@@ -55,6 +55,7 @@ import type { Subprocess } from "bun";
 import DEFAULTS from "../../src/lsp/defaults.json" with { type: "json" };
 import { ToolCall } from "../../src/ui/transcript/tool-block";
 import { toolCallText, toolText } from "../helpers/tool-text";
+import { bindTrustedProjects } from "../helpers/project-trust";
 import { getLanguageFromPath } from "@oh-my-pi/pi-coding-agent/utils/lang-from-path";
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 
@@ -533,7 +534,13 @@ describe("lsp regressions", () => {
 		const unsavedPath = path.join(cwd, "unsaved.gd");
 		await Bun.write(filePath, "extends Node\n");
 		const fake = fakeServer();
-		const config = getServersForFile(loadConfig(cwd), filePath)[0]?.[1];
+		const releaseTrust = bindTrustedProjects(cwd);
+		let config: ServerConfig | undefined;
+		try {
+			config = getServersForFile(loadConfig(cwd), filePath)[0]?.[1];
+		} finally {
+			releaseTrust();
+		}
 		if (!config) throw new Error("Custom GDScript server was not loaded");
 
 		const client = await lspClient.getOrCreateClient(config, cwd, 1_000);

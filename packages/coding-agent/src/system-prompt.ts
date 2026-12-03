@@ -18,9 +18,11 @@ import {
 	logger,
 	prompt,
 } from "@oh-my-pi/pi-utils";
+import { boundSettings } from "./capability";
 import { contextFileCapability } from "./capability/context-file";
 import { systemPromptCapability } from "./capability/system-prompt";
 import { findConfigFile } from "./config";
+import { isProjectTrusted } from "./config/project-trust";
 import type { SkillsSettings } from "./extensibility/settings";
 import type { Personality } from "./session/settings";
 import { type ContextFile, loadCapability, type SystemPrompt as SystemPromptFile } from "./discovery";
@@ -256,16 +258,12 @@ function getEnvironmentInfo(): Array<{ label: string; value: string }> {
 }
 
 /** Discover TITLE_SYSTEM.md file for automatic session-title prompt overrides */
-export function discoverTitleSystemPromptFile(cwd?: string): string | undefined {
-	const projectPath = findConfigFile("TITLE_SYSTEM.md", { user: false, cwd });
-	if (projectPath) {
-		return projectPath;
-	}
-	const globalPath = findConfigFile("TITLE_SYSTEM.md", { user: true, cwd });
-	if (globalPath) {
-		return globalPath;
-	}
-	return undefined;
+export function discoverTitleSystemPromptFile(cwd: string = getProjectDir()): string | undefined {
+	// An untrusted project's `.omp/TITLE_SYSTEM.md` is not read.
+	const projectPath = isProjectTrusted(cwd, boundSettings())
+		? findConfigFile("TITLE_SYSTEM.md", { user: false, cwd })
+		: undefined;
+	return projectPath ?? findConfigFile("TITLE_SYSTEM.md", { project: false });
 }
 
 export interface SystemPromptOverride {

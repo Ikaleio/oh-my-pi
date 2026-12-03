@@ -17,6 +17,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
 import * as piUtils from "@oh-my-pi/pi-utils";
 import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+import { bindTrustedProjects } from "../helpers/project-trust";
 
 type Json = Record<string, unknown>;
 type Scope = "user" | "project";
@@ -566,7 +567,8 @@ describe("MarketplaceManager", () => {
 		await scoped.installPlugin("hello-plugin", "test-marketplace", { scope: "project" });
 
 		const link = path.join(projectPlugins, "node_modules", "hello-plugin");
-		const enabled = await getEnabledPlugins(anchor, { home });
+		const releaseTrust = bindTrustedProjects(anchor);
+		const enabled = await getEnabledPlugins(anchor, { home }).finally(releaseTrust);
 		expect(enabled.map(plugin => [plugin.name, plugin.path])).toEqual([["hello-plugin", link]]);
 		expect(fs.realpathSync(link)).toBe(
 			fs.realpathSync(path.join(userPlugins, "cache", "plugins", "test-marketplace___hello-plugin___1.0.0")),

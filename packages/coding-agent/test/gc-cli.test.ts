@@ -473,6 +473,10 @@ describe("runGcCommand blob sweep", () => {
 			retainNewestGlobal: 1,
 			retainNewestPerCwd: 1,
 		});
+		await fs.appendFile(
+			path.join(root, "config.yml"),
+			`workspace:\n  trustedProjects: [${JSON.stringify(projectRoot)}]\n`,
+		);
 		await writeConfig(path.join(projectRoot, ".omp"), {
 			archive: true,
 			coldArchiveAfterDays: 7,

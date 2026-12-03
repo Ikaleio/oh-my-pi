@@ -16,7 +16,7 @@ Settings are stored as plain YAML mappings. Every key, its type, default, and en
 | ----------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Global            | `~/.omp/agent/config.yml` (or existing `config.yaml`) | The main persistent settings file. `config.yml` is the canonical write target; an existing `config.yaml` is loaded and updated in place. | `/settings`, `omp config set`, and `omp config reset` write here.                                                                                                                |
 | Global legacy     | `~/.omp/agent/settings.json`                          | Considered for migration only when neither main YAML filename exists.                                                                    | Not written; renamed to `settings.json.bak` after a non-empty migrated YAML file is successfully saved.                                                                          |
-| Project           | `<cwd>/.omp/config.yml` (plus `.omp/settings.json`)   | Loaded when the process working directory has a non-empty `.omp/`.                                                                       | Settings commands do not write arbitrary project keys. With `modelRoleStorage: project`, model-selector role assignments update only `modelRoles` here; edit other keys by hand. |
+| Project           | `<cwd>/.omp/config.yml` (plus `.omp/settings.json`)   | Loaded only in a [trusted project](#trusted-projects) whose working directory has a non-empty `.omp/`.                                   | Settings commands do not write arbitrary project keys. With `modelRoleStorage: project`, model-selector role assignments update only `modelRoles` here; edit other keys by hand. |
 | Project legacy    | `<cwd>/.omp/settings.json`                            | Still read; project `config.yml` is merged on top of it.                                                                                 | Not written by settings commands.                                                                                                                                                |
 | CLI overlay       | Any file passed with `--config <file>`                | Loaded after global and project settings, for that one process. Repeatable.                                                              | Never persisted.                                                                                                                                                                 |
 | Runtime overrides | In-memory only                                        | Set by settings overrides such as `--approval-mode`, role flags, and feature env vars.                                                   | Never persisted.                                                                                                                                                                 |
@@ -129,7 +129,7 @@ From highest to lowest:
 1. **Runtime overrides** — settings applied in memory for the current process, including `--smol`, `--slow`, `--plan`, `--preset`, `--approval-mode`, `--auto-approve`/`--yolo`, `--hide-thinking`, `--advisor`, `--external-thinking`, `--motion`, `--spinner-interval`, `--max-fps`, session-only settings writes, SDK `overrides`, and protocol-mode defaults. Never persisted. A flag outranks the setting's env var, so `PI_MOTION=none omp --motion full` runs with full motion. Other one-shot options such as `--model`, `--thinking`, `--service-tier`, `--no-lsp`, `--no-pty`, and `--api-key` affect session/model/transport options rather than all being registry settings. Protocol-mode defaults (RPC/ACP) hold only while nothing else configures the setting — an env var included: a settings write or reset of it, a `config.yml` or project edit picked up by a reload, or an ACP session's own project config replaces them.
 2. **Setting env var** — an environment variable declared on the setting's definition (for example `PI_PY` for `eval.py`, `OMP_AUTH_BROKER_URL` for `auth.broker.url`). Parsed by the setting's type unless it declares a custom parser; unparseable text (such as `PI_EDIT_VARIANT=auto`) counts as unset. Booleans follow the `parseFlag` convention: empty counts as unset, `1`/`y`/`true`/`yes`/`on` (all-lowercase or all-uppercase) mean true, and any other value means false. A few are declared as fallbacks instead (`SEARXNG_*`, `MNEMOPI_EMBEDDING_MODEL`): they only replace the built-in default, so any configured layer wins over them — except a configured `null`, which counts as unset. `SEARXNG_ENDPOINT`, `SEARXNG_TOKEN`, and `MNEMOPI_EMBEDDING_MODEL` also apply when the setting is a blank string.
 3. **CLI config overlays** — each `--config <file>`; later overlay files override earlier ones.
-4. **Project settings** — `<cwd>/.omp/settings.json` then `<cwd>/.omp/config.yml` (and contributions from other discovery providers at project level).
+4. **Project settings** — `<cwd>/.omp/settings.json` then `<cwd>/.omp/config.yml` (and contributions from other discovery providers at project level). Skipped entirely in an untrusted project; see [Trusted projects](#trusted-projects).
 5. **Global settings** — the active agent/profile directory's `config.yml` (or existing `config.yaml`).
 6. **Built-in defaults** — from the setting definition.
 
@@ -327,9 +327,44 @@ disabledProviders:
 
 Array replacement is the most common surprise for non-merged lists: the project's `disabledProviders` does not extend the global list — it becomes the entire list for that project. The same applies to `enabledModels`, `cycleOrder`, `extensions`, and every array setting other than `bash.patterns`, `bashInterceptor.patterns`, and `toolInterceptor.rules` (which prepend project entries ahead of global ones).
 
+## Trusted projects
+
+Every project is **untrusted** by default. A repository's `.omp/` directory can run code (extensions, hooks, tools, MCP servers) and steer the agent (settings, prompts, rules), so `omp` loads it only for projects you list in `workspace.trustedProjects`:
+
+```yaml
+# ~/.omp/agent/config.yml
+workspace:
+  trustedProjects:
+    - ~/code/my-repo
+    - /work/monorepo
+```
+
+- Entries are absolute or `~`-relative directory paths; relative and non-string entries are ignored, and symlinks are resolved. A session's project is trusted when its working directory is a listed directory or lies below one.
+- The list is read only from your own layers: the global config (`~/.omp/agent/config.yml`, or the active profile's agent directory), `--config` / `PI_CONFIG_FILES` overlays, and runtime/SDK overrides. A project `.omp/config.yml` can never set it, so a repository cannot trust itself. The `/settings` row (**Context** → **Trusted Projects**) is hidden while a project layer supplies the key.
+- Changes take effect for new sessions. A [live reload](#live-file-changes) of an edited config file also re-reads the project settings layer under the new list; the other project inputs below wait for the next session.
+
+In an untrusted project `omp` does not read the project's `.omp/` directory at all, including ancestor `.omp/` directories up to the repository root. Skipped:
+
+- the project settings layer (`.omp/config.yml`, `.omp/settings.json`), including its `extensions:` entries
+- `.omp/` extensions, hooks, custom tools, slash commands (markdown and TypeScript), skills, rules and `RULES.md`, prompts, and agents (`.omp/agents`)
+- `SYSTEM.md`, `SYSTEM_TEMPLATE.md`, `APPEND_SYSTEM.md`, `TITLE_SYSTEM.md`, and `.omp/AGENTS.md`
+- `.omp/mcp.json`, `.omp/lsp.*`, `.omp/dap.*`, `.omp/ssh.json`, `.omp/WATCHDOG.*`, `.omp/secrets.yml`, and `.omp/skills.lock.json`
+- project plugin installs (`.omp/plugins/…`) and `.omp/plugin-overrides.json`
+- project-level MCP servers from **every** source: root `mcp.json` / `.mcp.json`, `.omp/mcp.json`, `.claude/.mcp.json`, and Codex, OpenCode, Cursor, and other tools' project MCP configs (see [MCP configuration](./mcp-config.md))
+
+Unchanged in an untrusted project: user-level config under `~/.omp/agent/`, other tools' non-MCP project config (for example `.claude/` skills and commands, `.agents/`), project context files such as `AGENTS.md` and `CLAUDE.md` (only `.omp/AGENTS.md` is skipped), project-root `lsp.json` / `dap.json` / `ssh.json`, and project-root `WATCHDOG.md`.
+
+When an untrusted project has a non-empty `.omp/` (ignoring `omp`'s own `plans/` and `ratchet/` state) or project MCP config, `omp` prints one warning naming what it skipped — as a startup notification in interactive mode, on stderr in print, RPC, and ACP modes:
+
+```text
+Untrusted project: skipped project config in ~/code/repo/.omp and MCP servers from ~/code/repo/.mcp.json. To load them, add "~/code/repo" to workspace.trustedProjects in ~/.omp/agent/config.yml.
+```
+
+Extensions can read the result through `ctx.isProjectTrusted()`. SDK hosts: see [SDK](./sdk.md) for how embedded sessions decide trust.
+
 ## Project-local config
 
-Create `<repo>/.omp/config.yml` when a repository needs its own settings:
+Create `<repo>/.omp/config.yml` when a repository needs its own settings (the project must be [trusted](#trusted-projects)):
 
 ```yaml
 # <repo>/.omp/config.yml
@@ -439,7 +474,7 @@ disabledProviders:
 
 The default is an empty array (nothing disabled). For the two subsystems' provider ids and ordering, see [Providers](./providers.md) and [Context files](./context-files.md).
 
-Native project `modelRoles` are also read directly from `.omp/config.yml`; disabling the `native` discovery provider does not suppress that model-role layer.
+Native project `modelRoles` are also read directly from `.omp/config.yml` (in trusted projects); disabling the `native` discovery provider does not suppress that model-role layer.
 
 ### Paused providers
 
@@ -924,6 +959,7 @@ memory:
 | ---------------------------------------- | ------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `extendedContext`                        | boolean | `false`                                     | Opt in to larger model windows; `/extended-context on`, `off`, or `status`.                                                                                                                                                                     |
 | `workspace.additionalDirectories`        | array   | `[]`                                        | Additional workspace roots added to every session; relative paths resolve from cwd. `/add-dir` and `/remove-dir` manage them live.                                                                                                              |
+| `workspace.trustedProjects`              | array   | `[]`                                        | Absolute or `~`-relative project directories allowed to load their `.omp/` config and project MCP servers; covers subdirectories. Ignored in project config. See [Trusted projects](#trusted-projects).                                         |
 | `contextPromotion.enabled`               | boolean | `false`                                     | Promote to the active model's explicit `contextPromotionTarget` on context overflow. Does not affect `retry.fallbackChains`; `retry.modelFallback` controls those switches.                                                                     |
 | `compaction.enabled`                     | boolean | `true`                                      | Automatic conversation compaction.                                                                                                                                                                                                              |
 | `compaction.asyncEnabled`                | boolean | `true`                                      | Speculatively summarize in the background as context nears the compaction threshold, then splice the ready result in when the threshold is crossed.                                                                                             |
@@ -1352,6 +1388,7 @@ Selected migrations applied whenever raw settings are loaded (global, project, o
 
 ### A project setting is not taking effect
 
+- Add the project to `workspace.trustedProjects` in your global config; untrusted projects skip the project layer (look for the `Untrusted project` startup warning). See [Trusted projects](#trusted-projects).
 - Start `omp` from the directory that contains `.omp/config.yml`. Settings discovery only checks the current working directory's `.omp/`, not ancestor directories.
 - Ensure `.omp/` is non-empty; empty config directories are ignored.
 - Confirm the file is valid YAML and its top level is a mapping.

@@ -36,10 +36,12 @@ function seedConfig(root: string, name: string) {
 	return paths;
 }
 
-/** Paths each native provider loads for `ctx`. */
+/** Paths each native provider loads for `ctx` (project trusted). */
 async function loadAll(ctx: LoadContext) {
 	const paths = async (capabilityId: string) =>
-		(await loadProvider<{ path: string }>(capabilityId, "native", ctx)).map(item => item.path);
+		(await loadProvider<{ path: string }>(capabilityId, "native", { ...ctx, projectTrusted: true })).map(
+			item => item.path,
+		);
 	return {
 		prompts: await paths(systemPromptCapability.id),
 		rules: await paths(ruleCapability.id),
@@ -53,7 +55,7 @@ const NOTHING = { prompts: [], rules: [], contexts: [], skills: [] };
 /** A `project/.omp/SYSTEM.md` loads at project level from `project/nested`. */
 async function expectProjectPrompt(project: string): Promise<void> {
 	writeFile(path.join(project, ".omp", "SYSTEM.md"), "project system prompt\n");
-	const ctx = { cwd: path.join(project, "nested"), home, repoRoot: null };
+	const ctx = { cwd: path.join(project, "nested"), home, repoRoot: null, projectTrusted: true };
 	const prompts = await loadProvider<SystemPrompt>(systemPromptCapability.id, "native", ctx);
 	expect(prompts.map(p => [p.path, p.level])).toEqual([[path.join(project, ".omp", "SYSTEM.md"), "project"]]);
 }
@@ -146,6 +148,11 @@ test("noncanonical home never becomes a native project config root", async () =>
 		expect(skills).not.toContain(path.join(home, ".omp", "skills", "operator", "SKILL.md"));
 	}
 
-	const atHome = await loadProvider<Rule>(ruleCapability.id, "native", { cwd: home, home: link, repoRoot: null });
+	const atHome = await loadProvider<Rule>(ruleCapability.id, "native", {
+		cwd: home,
+		home: link,
+		repoRoot: null,
+		projectTrusted: true,
+	});
 	expect(atHome.some(rule => rule._source.level === "project")).toBe(false);
 });

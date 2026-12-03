@@ -13,6 +13,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/session/auth-broker-config";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { cfgAuthBrokerUrl, cfgAuthUnpausedProviders } from "@oh-my-pi/pi-coding-agent/config/model-settings";
+import { trustProjects } from "./helpers/project-trust";
 import { saveEnv, type TestBroker, startTestBroker } from "./helpers/t-coding-agen-41";
 
 const PROVIDER = "live-broker-test";
@@ -191,7 +192,11 @@ describe("auth broker settings take effect live", () => {
 		await seed.credentials.set(paused, { type: "api_key", key: "stored-key" });
 		seed.close();
 		await Bun.write(path.join(tempDir.path(), ...file), `auth:\n  unpausedProviders:\n    - ${paused}\n`);
-		const settings = await Settings.loadIsolated({ cwd: tempDir.path(), agentDir });
+		const settings = await Settings.loadIsolated({
+			cwd: tempDir.path(),
+			agentDir,
+			overrides: trustProjects(tempDir.path()),
+		});
 		// Both layers are read: only where the list comes from differs.
 		expect(cfgAuthUnpausedProviders.get(settings)).toEqual([paused]);
 

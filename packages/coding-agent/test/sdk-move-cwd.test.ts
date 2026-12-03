@@ -9,6 +9,7 @@ import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
 import { getProjectAgentDir, getProjectDir, setProjectDir } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "./helpers/project-trust";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 describe("createAgentSession cwd after /move", () => {
@@ -32,7 +33,7 @@ describe("createAgentSession cwd after /move", () => {
 		for (const cwd of [cwdA, cwdB]) {
 			await Bun.write(path.join(getProjectAgentDir(cwd), "config.yml"), Bun.YAML.stringify(config(cwd)));
 		}
-		return Settings.loadIsolated({ cwd: cwdA, agentDir });
+		return Settings.loadIsolated({ cwd: cwdA, agentDir, overrides: trustProjects(cwdA, cwdB) });
 	}
 
 	/** Starts a persisted session in cwd-a, with its session dir under the agent dir. */

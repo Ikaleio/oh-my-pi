@@ -14,6 +14,7 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { getProjectAgentDir, TempDir } from "@oh-my-pi/pi-utils";
 import { YAML } from "bun";
+import { trustProjects } from "../helpers/project-trust";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
 
 // Issue #10397: pi extensions (pi-vim) call `SettingsManager.create(cwd)` synchronously and read
@@ -49,7 +50,11 @@ describe("legacy pi SettingsManager shim (issue #10397)", () => {
 	async function scopedRunner(sdkConfig: unknown, factory: ExtensionFactory) {
 		const sdkAgentDir = tempDir.join("sdk-agent");
 		await writeGlobal(sdkAgentDir, sdkConfig);
-		const sdkSettings = await Settings.loadIsolated({ cwd: projectDir, agentDir: sdkAgentDir });
+		const sdkSettings = await Settings.loadIsolated({
+			cwd: projectDir,
+			agentDir: sdkAgentDir,
+			overrides: trustProjects(projectDir),
+		});
 		const singleton = await Settings.init({ cwd: projectDir, agentDir });
 		const runtime = new ExtensionRuntime();
 		const extension = await loadExtensionFromFactory(factory, projectDir, new EventBus(), runtime);
@@ -70,7 +75,7 @@ describe("legacy pi SettingsManager shim (issue #10397)", () => {
 		// The typed `get(path)` cannot reach an extension's own block.
 		await writeGlobal(agentDir, { piVim: { mode: "normal" }, shellCommandPrefix: "export GLOBAL=1" });
 		await writeProject(projectDir, { piVim: { leader: "," } });
-		await Settings.init({ cwd: projectDir, agentDir });
+		await Settings.init({ cwd: projectDir, agentDir, overrides: trustProjects(projectDir) });
 		const s = SettingsManager.create(projectDir);
 
 		expect(s.getGlobalSettings().piVim).toEqual({ mode: "normal" });
@@ -97,8 +102,8 @@ describe("legacy pi SettingsManager shim (issue #10397)", () => {
 		const projectB = tempDir.join("project-b");
 		await writeProject(projectDir, { piVim: { session: "a" } });
 		await writeProject(projectB, { piVim: { session: "b" } });
-		const singleton = await Settings.init({ cwd: projectDir, agentDir });
-		const sessionB = await Settings.loadIsolated({ cwd: projectB, agentDir });
+		const singleton = await Settings.init({ cwd: projectDir, agentDir, overrides: trustProjects(projectDir) });
+		const sessionB = await Settings.loadIsolated({ cwd: projectB, agentDir, overrides: trustProjects(projectB) });
 
 		expect<Settings>(SettingsManager.create(projectDir)).toBe(singleton);
 		expect<Settings>(SettingsManager.create(projectB)).toBe(sessionB);

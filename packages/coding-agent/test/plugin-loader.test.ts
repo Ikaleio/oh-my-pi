@@ -6,6 +6,7 @@ import { clearClaudePluginRootsCache } from "@oh-my-pi/pi-coding-agent/discovery
 import { getEnabledPlugins, getPluginSettings } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/loader";
 import * as piUtils from "@oh-my-pi/pi-utils";
 import { logger, removeWithRetries } from "@oh-my-pi/pi-utils";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 const tempRoots: string[] = [];
 
@@ -71,12 +72,19 @@ describe("getEnabledPlugins cache", () => {
 });
 
 describe("project plugin overrides", () => {
+	let releaseTrust: (() => void) | undefined;
+	afterEach(() => {
+		releaseTrust?.();
+		releaseTrust = undefined;
+	});
+
 	test.each([
 		["missing", undefined, ["declared-plugin"]],
 		["malformed", "{ not valid json", ["declared-plugin"]],
 		["disabled", JSON.stringify({ disabled: ["declared-plugin"] }), []],
 	] as const)("handles %s overrides during discovery", async (scenario, contents, names) => {
 		const { home, cwd } = await plantRoot("omp-plugin-overrides-");
+		releaseTrust = bindTrustedProjects(cwd);
 		const overrides = path.join(cwd, ".omp", "plugin-overrides.json");
 		if (contents !== undefined) await Bun.write(overrides, contents);
 		const warn = spyOn(logger, "warn").mockImplementation(() => {});
@@ -91,6 +99,7 @@ describe("project plugin overrides", () => {
 
 	test("diagnoses a malformed override when reading settings directly", async () => {
 		const { cwd, pluginsDir } = await plantRoot("omp-plugin-overrides-settings-");
+		releaseTrust = bindTrustedProjects(cwd);
 		const overrides = path.join(cwd, ".omp", "plugin-overrides.json");
 		await Bun.write(overrides, "{ not valid json");
 		spyOn(piUtils, "getPluginsLockfile").mockReturnValue(path.join(pluginsDir, "omp-plugins.lock.json"));

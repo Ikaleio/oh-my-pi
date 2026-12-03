@@ -15,7 +15,9 @@ import {
 	logger,
 	normalizePathForComparison,
 } from "@oh-my-pi/pi-utils";
+import { boundSettings } from "../../capability";
 import { getConfigDirPaths } from "../../config";
+import { isProjectTrusted } from "../../config/project-trust";
 import { registerPluginCacheInvalidator, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
 import { findExtensionDirectoryIndex, resolveExtensionDirectory } from "../extensions/directory-resolution";
 import { installLegacyPiSpecifierShim } from "./legacy-pi-compat";
@@ -31,8 +33,8 @@ installLegacyPiSpecifierShim();
 
 const enabledPluginsCache = new Map<string, Promise<ScopedInstalledPlugin[]>>();
 
-function enabledPluginsCacheKey(cwd: string, home?: string): string {
-	return `${path.resolve(cwd)}\0${home === undefined ? "" : path.resolve(home)}`;
+function enabledPluginsCacheKey(cwd: string, home: string | undefined, projectTrusted: boolean): string {
+	return `${path.resolve(cwd)}\0${home === undefined ? "" : path.resolve(home)}\0${projectTrusted}`;
 }
 
 function clearEnabledPluginsCache(): void {
@@ -64,10 +66,11 @@ async function loadRuntimeConfig(home?: string): Promise<PluginRuntimeConfig> {
 }
 
 /**
- * Load project-local plugin overrides (checks .omp and .pi directories).
+ * Load project-local plugin overrides from `.omp/plugin-overrides.json`; none for an untrusted project.
  */
 async function loadProjectOverrides(cwd: string): Promise<ProjectPluginOverrides> {
-	for (const overridesPath of getConfigDirPaths("plugin-overrides.json", { user: false, cwd })) {
+	const project = isProjectTrusted(cwd, boundSettings());
+	for (const overridesPath of getConfigDirPaths("plugin-overrides.json", { user: false, project, cwd })) {
 		try {
 			return await Bun.file(overridesPath).json();
 		} catch (err) {
@@ -243,11 +246,12 @@ async function collectPluginsAtRoot(
  */
 export async function getEnabledPlugins(cwd: string, opts: { home?: string } = {}): Promise<ScopedInstalledPlugin[]> {
 	const { home } = opts;
-	const cacheKey = enabledPluginsCacheKey(cwd, home);
+	const projectTrusted = isProjectTrusted(cwd, boundSettings());
+	const cacheKey = enabledPluginsCacheKey(cwd, home, projectTrusted);
 	const cached = enabledPluginsCache.get(cacheKey);
 	if (cached) return cached;
 
-	const loadPromise = loadEnabledPlugins(cwd, home);
+	const loadPromise = loadEnabledPlugins(cwd, home, projectTrusted);
 	enabledPluginsCache.set(cacheKey, loadPromise);
 	try {
 		return await loadPromise;
@@ -259,14 +263,19 @@ export async function getEnabledPlugins(cwd: string, opts: { home?: string } = {
 	}
 }
 
-async function loadEnabledPlugins(cwd: string, home?: string): Promise<ScopedInstalledPlugin[]> {
+async function loadEnabledPlugins(
+	cwd: string,
+	home: string | undefined,
+	projectTrusted: boolean,
+): Promise<ScopedInstalledPlugin[]> {
 	const projectOverrides = await loadProjectOverrides(cwd);
 
 	const userRoot = getPluginsDir(home);
 	const userPlugins = await collectPluginsAtRoot(userRoot, projectOverrides, "user");
 
 	let projectPlugins: ScopedInstalledPlugin[] = [];
-	const projectRegistryPath = await resolveActiveProjectRegistryPath(cwd);
+	// An untrusted project's `.omp/plugins` installs never load.
+	const projectRegistryPath = projectTrusted ? await resolveActiveProjectRegistryPath(cwd) : null;
 	if (projectRegistryPath) {
 		const projectRoot = path.dirname(projectRegistryPath);
 		if (normalizePathForComparison(projectRoot) !== normalizePathForComparison(userRoot)) {

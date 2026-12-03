@@ -25,6 +25,7 @@ import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
 import { getAgentDbPath, getProjectAgentDir, logger, TempDir } from "@oh-my-pi/pi-utils";
 import * as fileLock from "@oh-my-pi/pi-utils/file-lock";
 import { YAML } from "bun";
+import { trustProjects } from "./helpers/project-trust";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 import {
 	cfgSymbolPreset,
@@ -334,7 +335,8 @@ describe("Settings", () => {
 	const getConfigPath = () => path.join(agentDir, "config.yml");
 	const projectConfigPath = () => path.join(getProjectAgentDir(projectDir), "config.yml");
 	const projectSettingsJson = () => path.join(getProjectAgentDir(projectDir), "settings.json");
-	const init = (options: SettingsOptions = {}) => Settings.init({ cwd: projectDir, agentDir, ...options });
+	const init = (options: SettingsOptions = {}) =>
+		Settings.init({ cwd: projectDir, agentDir, overrides: trustProjects(projectDir), ...options });
 	const withCanonicalParent = async (filePath: string) =>
 		path.join(await fs.promises.realpath(path.dirname(filePath)), path.basename(filePath));
 	const writeYaml = (filePath: string, value: unknown) => Bun.write(filePath, YAML.stringify(value, null, 2));
@@ -460,9 +462,9 @@ describe("Settings", () => {
 			const projectAgentDir = path.dirname(projectConfigPath());
 			await Promise.all([Bun.write(getConfigPath(), malformed), Bun.write(projectConfigPath(), malformed)]);
 
-			await expect(Settings.loadReadOnly({ cwd: projectDir, agentDir })).rejects.toThrow(
-				"Settings config is invalid",
-			);
+			await expect(
+				Settings.loadReadOnly({ cwd: projectDir, agentDir, overrides: trustProjects(projectDir) }),
+			).rejects.toThrow("Settings config is invalid");
 			expect(await Bun.file(getConfigPath()).text()).toBe(malformed);
 			expect([...brokenBackups(agentDir), ...brokenBackups(projectAgentDir)]).toEqual([]);
 
@@ -482,7 +484,9 @@ describe("Settings", () => {
 			const backups = brokenBackups(agentDir);
 			expect(backups).toHaveLength(1);
 			expect(await Bun.file(path.join(agentDir, backups[0])).text()).toBe(malformed);
-			expect(brokenBackups(projectAgentDir)).toHaveLength(1);
+			// Trust is undecidable while the global config is unreadable, so the project file is left alone.
+			expect(brokenBackups(projectAgentDir)).toEqual([]);
+			expect(await Bun.file(projectConfigPath()).text()).toBe(malformed);
 		});
 
 		it("rejects when another process quarantines malformed config before the lock is acquired", async () => {
@@ -846,7 +850,7 @@ describe("Settings", () => {
 				cwd: reloadProjectDir,
 				agentDir,
 				configFiles: [overlayPath],
-				overrides: { "task.maxConcurrency": 7 },
+				overrides: { ...trustProjects(reloadProjectDir), "task.maxConcurrency": 7 },
 			});
 			const expectPrecedence = (overrides: Record<string, string>, modelFallback: boolean) => {
 				expect(cfgTaskAgentModelOverrides.get(settings)).toEqual(overrides);
@@ -1186,7 +1190,7 @@ describe("Settings", () => {
 				path.join(getProjectAgentDir(otherProjectDir), "settings.json"),
 				JSON.stringify({ edit: { modelVariants: { "gpt-5": "apply_patch" } } }),
 			);
-			const settings = await init();
+			const settings = await init({ overrides: trustProjects(projectDir, otherProjectDir) });
 
 			expect(editVariantForModel(settings, "openrouter/moonshotai/Kimi-K2-Instruct")).toBe("hashline");
 

@@ -31,6 +31,7 @@ import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { cfgDefaultThinkingLevel } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { TempDir } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "./helpers/project-trust";
 
 const SONNET = "anthropic/claude-sonnet-4-5";
 const SONNET_46 = "anthropic/claude-sonnet-4-6";
@@ -127,7 +128,10 @@ describe("model presets", () => {
 			agentDir: dir.path(),
 			inMemory: true,
 			configFiles,
-			overrides: options.storage ? { modelRoleStorage: options.storage } : {},
+			overrides: {
+				...trustProjects(projectDir),
+				...(options.storage ? { modelRoleStorage: options.storage } : {}),
+			},
 		});
 	}
 

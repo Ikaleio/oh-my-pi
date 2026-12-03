@@ -23,6 +23,7 @@ import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-c
 import { __resetDirsFromEnvForTests, getProjectAgentDir, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
 import * as advisorModule from "../src/advisor";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { trustProjects } from "./helpers/project-trust";
 
 const ENV_KEYS = ["PI_CODING_AGENT_DIR", "PI_PROFILE", "OMP_PROFILE"] as const;
 const originalEnv = ENV_KEYS.map(key => process.env[key]);
@@ -293,7 +294,7 @@ describe("AgentSession advisor toggle", () => {
 		const settings = await Settings.loadIsolated({
 			cwd: projectA,
 			agentDir: path.join(tempDir.path(), "agent"),
-			overrides: { "compaction.enabled": false },
+			overrides: { ...trustProjects(projectA, projectB), "compaction.enabled": false },
 		});
 		const customSession = newSession({ settings });
 		try {

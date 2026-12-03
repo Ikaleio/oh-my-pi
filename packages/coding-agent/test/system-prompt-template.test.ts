@@ -16,6 +16,7 @@ import { YAML } from "bun";
 import eagerTasksTemplate from "./fixtures/system-prompt-template/eager-tasks.md" with { type: "text" };
 import literalDataTemplate from "./fixtures/system-prompt-template/literal-data.md" with { type: "text" };
 import liveDataTemplate from "./fixtures/system-prompt-template/live-data.md" with { type: "text" };
+import { bindTrustedProjects } from "./helpers/project-trust";
 import { beginSettingsTest, restoreEnvValue, restoreSettingsTestState } from "./helpers/settings-test-state";
 
 const LITERAL = "literal prompt text";
@@ -41,10 +42,12 @@ async function withDiscoveryHome<T>(fn: (paths: DiscoveryPaths) => Promise<T>): 
 	process.env.USERPROFILE = home;
 	restoreEnvValue("PI_CODING_AGENT_DIR", undefined);
 	__resetDirsFromEnvForTests();
+	const cwd = tempDir.join("project");
+	const releaseTrust = bindTrustedProjects(cwd);
 	try {
-		const cwd = tempDir.join("project");
 		return await fn({ cwd, projectConfig: path.join(cwd, CONFIG_DIR_NAME), userConfig: getAgentDir() });
 	} finally {
+		releaseTrust();
 		homedirSpy.mockRestore();
 		restoreEnvValue("HOME", previous.HOME);
 		restoreEnvValue("USERPROFILE", previous.USERPROFILE);

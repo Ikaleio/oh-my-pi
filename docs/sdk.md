@@ -80,6 +80,8 @@ If omitted, it resolves:
 - LSP integration (enabled by default)
 - `eventBus`: new `EventBus()` unless supplied
 
+Project `.omp/` inputs and project-level MCP servers load only when `cwd` is a trusted project (`workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects)). Capability discovery decides trust from the settings bound to the top-level session: `createAgentSession()` binds its `settings` unless `bindProcessState: false`. With no settings bound (for example, a discovery helper called before any session exists), every project is untrusted. Subagents inherit the parent session's trust list. `loadCapability(id, { projectTrusted })` overrides the decision for a single load, and extensions read the result through `ctx.isProjectTrusted()`.
+
 ### Required vs optional inputs
 
 Typically you must provide only what you want to control:

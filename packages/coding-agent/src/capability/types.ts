@@ -36,6 +36,14 @@ export interface LoadContext {
 	/** Git repository root (directory containing .git), or null if not in a repo */
 	repoRoot: string | null;
 	/**
+	 * Whether the project at `cwd` is trusted (`workspace.trustedProjects`, see
+	 * `config/project-trust.ts`). Untrusted, providers skip the project's `.omp/`
+	 * directory and the capability layer drops project-level items of capabilities
+	 * marked {@link Capability.requiresProjectTrust}. {@link loadCapability} always
+	 * sets it; a hand-built context without it is untrusted.
+	 */
+	projectTrusted?: boolean;
+	/**
 	 * Native user config dir for this load. Unset means the process-global
 	 * `getAgentDir()`; an SDK session created with its own `agentDir` passes it
 	 * so user-level rules and tools come from that dir.
@@ -101,6 +109,12 @@ export interface LoadOptions<T = unknown> {
 	includeDisabledProviders?: boolean;
 	/** Custom cwd. Default: getProjectDir() */
 	cwd?: string;
+	/**
+	 * Trust decision for the project at `cwd`, forwarded to {@link LoadContext.projectTrusted}.
+	 * Default: `workspace.trustedProjects` of the bound settings (untrusted when none are bound).
+	 * `Settings` passes its own decision: it reads its project layer before it is bound.
+	 */
+	projectTrusted?: boolean;
 	/** Native user config dir, forwarded to {@link LoadContext.agentDir}. Default: getAgentDir() */
 	agentDir?: string;
 	/** Include items even if they fail validation. Default: false */
@@ -219,6 +233,13 @@ export interface Capability<T> {
 	 * When present, loadCapability() can hide items disabled via settings.
 	 */
 	toExtensionId?(item: T): string | undefined;
+
+	/**
+	 * Project-level items from every provider (not only the project's `.omp/`) load only in a
+	 * trusted project ({@link LoadContext.projectTrusted}); untrusted, they are dropped as if
+	 * they never existed.
+	 */
+	requiresProjectTrust?: boolean;
 
 	/** Registered providers, sorted by priority (highest first) */
 	providers: Provider<T>[];

@@ -6,9 +6,18 @@ async function writeSkill(dir: string, name: string): Promise<void> {
 	await Bun.write(path.join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: CLI fixture.\n---\n# ${name}\n`);
 }
 
+/** Trusts `projectDir` from the CLI's global config so its `.omp/` and project MCP load. */
+function trustProject(agentDir: string, projectDir: string): Promise<number> {
+	return Bun.write(
+		path.join(agentDir, "config.yml"),
+		`workspace:\n  trustedProjects: [${JSON.stringify(projectDir)}]\n`,
+	);
+}
+
 describe("omp read skill resources", () => {
 	it("starts MCP only for skill URLs that a local skill does not own", async () => {
-		await withReadProject(async ({ projectDir, read }) => {
+		await withReadProject(async ({ projectDir, agentDir, read }) => {
+			await trustProject(agentDir, projectDir);
 			await writeSkill(path.join(projectDir, ".omp", "skills"), "standalone-skill");
 			const marker = path.join(projectDir, "mcp-started");
 			await writeReadMcp(projectDir, ["-e", `await Bun.write(${JSON.stringify(marker)}, "started");`]);
@@ -27,7 +36,8 @@ describe("omp read skill resources", () => {
 	}, 60_000);
 
 	it("reads extension skills configured outside .omp", async () => {
-		await withReadProject(async ({ projectDir, read }) => {
+		await withReadProject(async ({ projectDir, agentDir, read }) => {
+			await trustProject(agentDir, projectDir);
 			await writeSkill(path.join(projectDir, "ext-pkg", "skills"), "ext-skill");
 			await Bun.write(path.join(projectDir, ".omp", "settings.json"), JSON.stringify({ extensions: ["./ext-pkg"] }));
 			const { exitCode, output, error } = await read("skill://ext-skill");

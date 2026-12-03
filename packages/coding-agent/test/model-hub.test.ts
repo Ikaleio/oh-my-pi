@@ -13,6 +13,7 @@ import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import type { TspPickerProps } from "@oh-my-pi/pi-wire";
 import { nativeShell } from "./helpers/native-shell";
+import { trustProjects } from "./helpers/project-trust";
 import { cfgRetryFallbackChains } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
 import { TempDir } from "@oh-my-pi/pi-utils";
@@ -763,7 +764,12 @@ describe("ModelHub", () => {
 			await Bun.write(root.join("project", ".omp", "config.yml"), roles);
 			await Bun.write(root.join("overlay.yml"), "modelRoles:\n  default: null\n  smol: null\n");
 			const [cwd, agentDir, overlay] = ["project", "agent", "overlay.yml"].map(name => root.join(name));
-			const settings = await Settings.loadReadOnly({ cwd, agentDir, configFiles: [overlay] });
+			const settings = await Settings.loadReadOnly({
+				cwd,
+				agentDir,
+				configFiles: [overlay],
+				overrides: trustProjects(cwd),
+			});
 			expect(settings.getModelRole("default")).toBeUndefined();
 			expect(settings.getGlobalModelRole("default")).toBe("test/claude-haiku-4.5");
 			expect(settings.getProjectModelRole("default")).toBe("test/claude-haiku-4.5");

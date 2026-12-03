@@ -1607,7 +1607,7 @@ describe("loadSecrets", () => {
 			await fs.mkdir(path.join(project, ".omp"), { recursive: true });
 			await fs.mkdir(agentDir, { recursive: true });
 			await Bun.write(path.join(project, ".omp", "secrets.yml"), yaml);
-			return await loadSecrets(project, agentDir);
+			return await loadSecrets(project, agentDir, true);
 		} finally {
 			await fs.rm(root, { recursive: true, force: true });
 		}

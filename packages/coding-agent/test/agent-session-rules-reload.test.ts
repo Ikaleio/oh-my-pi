@@ -9,6 +9,7 @@ import * as path from "node:path";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { getConfigRootDir, setAgentDir } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "./helpers/project-trust";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 /** Kit whose sessions discover rules from disk (`rules` left unset). */
@@ -39,7 +40,7 @@ describe("AgentSession sticky RULES.md reload on session reset", () => {
 		using _agentDir = scope === "user" ? redirectAgentDir(kit.dir.path()) : undefined;
 		const rulesMd = scope === "user" ? kit.dir.join("RULES.md") : kit.dir.join(".omp", "RULES.md");
 		if (seedInitial) await Bun.write(rulesMd, "ORIGINAL_STICKY");
-		const session = await kit.start();
+		const session = await kit.start({ settings: Settings.isolated(trustProjects(kit.dir.path())) });
 		await session.refreshBaseSystemPrompt();
 		expect(session.systemPrompt.join("\n").includes("ORIGINAL_STICKY")).toBe(seedInitial);
 
@@ -55,7 +56,7 @@ it("resolves rule://<name> for a rulebook rule created after startup once the co
 	// Empty `.omp/rules/` keeps the project config scope present without any rulebook rule yet.
 	const rulesDir = kit.dir.join(".omp", "rules");
 	await fs.mkdir(rulesDir, { recursive: true });
-	const session = await kit.start();
+	const session = await kit.start({ settings: Settings.isolated(trustProjects(kit.dir.path())) });
 	const readRule = () =>
 		session
 			.getToolByName("read")!
@@ -80,7 +81,7 @@ it("re-arms once-mode TTSR rules for a new session but not when clearing the sam
 		"---\ndescription: New session probe\ncondition: zzprobe\nscope: tool:read\ninterruptMode: never\n---\nReview the probe.\n",
 	);
 	await Bun.write(kit.dir.join("zzprobe.txt"), "Probe file");
-	const session = await kit.start();
+	const session = await kit.start({ settings: Settings.isolated(trustProjects(kit.dir.path())) });
 	session.agent.streamFn = createMockModel({
 		handler: ({ messages }) => ({
 			content:

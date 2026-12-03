@@ -22,6 +22,7 @@ import {
 	SERVER_INSTRUCTIONS,
 	TOOL_RESULT,
 } from "./fixtures/instructions-mcp";
+import { trustProjects } from "./helpers/project-trust";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
 // Contract: a deferred interactive (`hasUI`) session runs MCP discovery off the
@@ -117,7 +118,10 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 			agentDir: tempDir,
 			modelRegistry,
 			sessionManager: SessionManager.inMemory(),
-			settings: Settings.isolated(options.hasUI ? {} : { "mcp.startupTimeoutMs": 0 }),
+			settings: Settings.isolated({
+				...trustProjects(tempDir),
+				...(options.hasUI ? {} : { "mcp.startupTimeoutMs": 0 }),
+			}),
 			model: getBundledModel("openai", "gpt-4o-mini"),
 			enableMCP: true,
 			...options,
@@ -226,7 +230,11 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 		"inline command docs: $name",
 		async ({ mode, heading, route }) => {
 			writeServers({ instr: server(...mode) });
-			const settings = Settings.isolated({ "tools.commandDocs": "inline", "mcp.startupTimeoutMs": 0 });
+			const settings = Settings.isolated({
+				...trustProjects(tempDir),
+				"tools.commandDocs": "inline",
+				"mcp.startupTimeoutMs": 0,
+			});
 			await withSession({ settings }, async session => {
 				const prompt = promptOf(session);
 				expect(prompt.includes("## mcp__instr_do_thing")).toBe(heading);

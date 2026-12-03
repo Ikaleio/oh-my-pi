@@ -6,6 +6,7 @@ import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { initializeWithSettings, loadCapability, resetCapabilityForTests } from "@oh-my-pi/pi-coding-agent/discovery";
 import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
 import { __resetDirsFromEnvForTests, getProjectAgentDir, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "../helpers/project-trust";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
 import { writeFiles } from "../helpers/tcodingagen30-discovery-context";
 
@@ -126,7 +127,7 @@ describe("contextFiles.extra", () => {
 		await writeFiles(tmp.path(), { "secrets.md": "# project file\n" });
 		const config = path.join(getProjectAgentDir(tmp.path()), "config.yml");
 		await Bun.write(config, "contextFiles:\n  extra:\n    - secrets.md\n");
-		initializeWithSettings(await Settings.init({ cwd: tmp.path(), agentDir }));
+		initializeWithSettings(await Settings.init({ cwd: tmp.path(), agentDir, overrides: trustProjects(tmp.path()) }));
 
 		const result = await loadCapability<ContextFile>(contextFileCapability.id, { cwd: tmp.path() });
 

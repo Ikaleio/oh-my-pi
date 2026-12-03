@@ -6,6 +6,7 @@ import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config
 import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
 import { getProjectAgentDir, removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
 import { YAML } from "bun";
+import { trustProjects } from "./helpers/project-trust";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 
 import { cfgCompactionEnabled } from "@oh-my-pi/pi-coding-agent/session/context-settings";
@@ -223,7 +224,7 @@ describe("Settings.reloadForCwd", () => {
 		});
 
 		it("loads and drops project settings as the working directory changes", async () => {
-			const settings = await Settings.init({ cwd: startDir, agentDir });
+			const settings = await Settings.init({ cwd: startDir, agentDir, overrides: trustProjects(testDir) });
 			// No project file under startDir → schema default.
 			expect(cfgCompactionEnabled.get(settings)).toBe(true);
 
@@ -256,7 +257,7 @@ describe("Settings.reloadForCwd", () => {
 		});
 
 		it("writes project model roles only to the project YAML", async () => {
-			const settings = await Settings.init({ cwd: startDir, agentDir });
+			const settings = await Settings.init({ cwd: startDir, agentDir, overrides: trustProjects(testDir) });
 			const projectConfigPath = path.join(startDir, ".omp", "config.yml");
 			const globalConfigPath = path.join(agentDir, "config.yml");
 
@@ -267,7 +268,7 @@ describe("Settings.reloadForCwd", () => {
 				modelRoles: { default: "anthropic/claude-sonnet-4-5" },
 			});
 			expect(await Bun.file(globalConfigPath).exists()).toBe(false);
-			const reloaded = await Settings.loadIsolated({ cwd: startDir, agentDir });
+			const reloaded = await Settings.loadIsolated({ cwd: startDir, agentDir, overrides: trustProjects(testDir) });
 			expect(reloaded.getProjectModelRole("default")).toBe("anthropic/claude-sonnet-4-5");
 		});
 		it("does not copy unedited roles from other project settings providers", async () => {
@@ -275,7 +276,7 @@ describe("Settings.reloadForCwd", () => {
 				path.join(scopedProject, ".omp", "settings.json"),
 				JSON.stringify({ modelRoles: { default: "anthropic/external" } }),
 			);
-			const settings = await Settings.init({ cwd: scopedProject, agentDir });
+			const settings = await Settings.init({ cwd: scopedProject, agentDir, overrides: trustProjects(testDir) });
 
 			settings.setProjectModelRole("smol", "anthropic/project-smol");
 			await settings.flush();
@@ -305,7 +306,7 @@ describe("Settings.reloadForCwd", () => {
 		it("falls back to the global role after reloading a project without config", async () => {
 			await Bun.write(path.join(agentDir, "config.yml"), "modelRoles:\n  default: anthropic/global\n");
 			await Bun.write(path.join(scopedProject, ".omp", "config.yml"), "modelRoles:\n  default: anthropic/project\n");
-			const settings = await Settings.init({ cwd: scopedProject, agentDir });
+			const settings = await Settings.init({ cwd: scopedProject, agentDir, overrides: trustProjects(testDir) });
 			expect(settings.getModelRole("default")).toBe("anthropic/project");
 			expect(settings.getGlobalModelRole("default")).toBe("anthropic/global");
 			expect(settings.getProjectModelRole("default")).toBe("anthropic/project");
@@ -323,7 +324,7 @@ describe("Settings.reloadForCwd", () => {
 				path.join(scopedProject, ".omp", "settings.json"),
 				JSON.stringify({ modelRoles: { default: "anthropic/project" } }),
 			);
-			const settings = await Settings.init({ cwd: scopedProject, agentDir });
+			const settings = await Settings.init({ cwd: scopedProject, agentDir, overrides: trustProjects(testDir) });
 			expect(settings.getModelRole("default")).toBe("anthropic/project");
 
 			settings.clearProjectModelRole("default");
@@ -334,7 +335,11 @@ describe("Settings.reloadForCwd", () => {
 			expect(YAML.parse(await Bun.file(path.join(scopedProject, ".omp", "config.yml")).text())).toEqual({
 				modelRoles: { default: null, smol: "anthropic/project-smol" },
 			});
-			const reloaded = await Settings.loadIsolated({ cwd: scopedProject, agentDir });
+			const reloaded = await Settings.loadIsolated({
+				cwd: scopedProject,
+				agentDir,
+				overrides: trustProjects(testDir),
+			});
 			expect(reloaded.getModelRole("default")).toBe("anthropic/global");
 			expect(reloaded.getProjectModelRole("default")).toBeUndefined();
 			expect(reloaded.getProjectModelRole("smol")).toBe("anthropic/project-smol");

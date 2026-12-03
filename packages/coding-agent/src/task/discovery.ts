@@ -22,9 +22,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { getAgentDir, getTaskAgentsCachePath, logger } from "@oh-my-pi/pi-utils";
 import { isBunTestRuntime } from "@oh-my-pi/pi-utils/env";
-import { isProviderEnabled } from "../capability";
+import { boundSettings, isProviderEnabled } from "../capability";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import { findAllNearestProjectConfigDirs } from "../config";
+import { isProjectTrusted } from "../config/project-trust";
 import { pluginUsesClaudeModelDialect } from "../discovery/agent-plugin-format";
 import { listClaudePluginRoots } from "../discovery/helpers";
 import { listOmpExtensionRoots } from "../discovery/omp-extension-roots";
@@ -139,7 +140,9 @@ export async function discoverAgents(
 	const agentDir = getAgentDir();
 	const cache = createAgentFileCache(isBunTestRuntime() ? undefined : getTaskAgentsCachePath(agentDir));
 
-	const project = findAllNearestProjectConfigDirs("agents", resolvedCwd)[0];
+	// An untrusted project's `.omp/agents` (and `.omp` extension config) is not read.
+	const projectTrusted = isProjectTrusted(resolvedCwd, boundSettings());
+	const project = projectTrusted ? findAllNearestProjectConfigDirs("agents", resolvedCwd)[0] : undefined;
 	const nativeDirs: AgentDirectory[] = [];
 	if (project) nativeDirs.push({ dir: project.path, source: "project" });
 	nativeDirs.push({ dir: path.resolve(agentDir, "agents"), source: "user" });
@@ -150,8 +153,9 @@ export async function discoverAgents(
 	const [native, packages, marketplace] = await Promise.all([
 		Promise.all(nativeDirs.map(load)),
 		sources & PluginAgentSources.OmpPackages
-			? listOmpExtensionRoots({ cwd: resolvedCwd, home, repoRoot: null, extensionRoots }).then(roots =>
-					Promise.all(roots.map(root => load({ dir: path.join(root.path, "agents"), source: root.level }))),
+			? listOmpExtensionRoots({ cwd: resolvedCwd, home, repoRoot: null, projectTrusted, extensionRoots }).then(
+					roots =>
+						Promise.all(roots.map(root => load({ dir: path.join(root.path, "agents"), source: root.level }))),
 				)
 			: [],
 		sources & PluginAgentSources.ClaudeMarketplace

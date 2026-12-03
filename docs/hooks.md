@@ -77,7 +77,7 @@ factories.
 
 The native provider scans only two subdirectories per config root — a factory placed **directly** in `hooks/` is not discovered:
 
-- Project: `<cwd>/.omp/hooks/pre/*.{ts,js}` and `<cwd>/.omp/hooks/post/*.{ts,js}`
+- Project: `<cwd>/.omp/hooks/pre/*.{ts,js}` and `<cwd>/.omp/hooks/post/*.{ts,js}` (only in a project listed in `workspace.trustedProjects`; see [Trusted projects](./settings.md#trusted-projects))
 - User: `<agentDir>/hooks/pre/*.{ts,js}` and `<agentDir>/hooks/post/*.{ts,js}` (default `~/.omp/agent/hooks/...`; profile- and `PI_CODING_AGENT_DIR`-aware)
 
 A factory directly under `<cwd>/.omp/hooks/` is not found by ambient native

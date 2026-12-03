@@ -42,6 +42,7 @@ import type { SingleResult } from "@oh-my-pi/pi-coding-agent/task/task-details";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { liveAfterGc } from "../helpers/gc";
+import { bindTrustedProjects, trustProjects } from "../helpers/project-trust";
 
 import { cfgRetryModelFallback } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { cfgEvalToolsEnabled } from "@oh-my-pi/pi-coding-agent/eval/settings";
@@ -166,12 +167,14 @@ async function liveSettings(agentConfig = "{}\n") {
 	const configPath = path.join(agentDir, "config.yml");
 	await fs.mkdir(projectDir, { recursive: true });
 	await Bun.write(configPath, agentConfig);
-	const settings = await Settings.loadIsolated({ cwd: projectDir, agentDir });
+	const settings = await Settings.loadIsolated({ cwd: projectDir, agentDir, overrides: trustProjects(projectDir) });
+	const releaseTrust = bindTrustedProjects(projectDir);
 	return {
 		settings,
 		projectDir,
 		configPath,
 		async [Symbol.asyncDispose]() {
+			releaseTrust();
 			settings.cancelPendingSaves();
 			// `Settings.loadIsolated` opened `<agentDir>/agent.db`; Windows cannot delete it while open.
 			AgentStorage.close();

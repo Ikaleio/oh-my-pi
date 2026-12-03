@@ -1,4 +1,6 @@
 import { getAgentDir, getDotenvEnvValues, logger } from "@oh-my-pi/pi-utils";
+import { boundSettings } from "../capability";
+import { isProjectTrusted } from "../config/project-trust";
 import { builtinCredentialSecretEntries, collectEnvSecrets, loadSecrets } from "../secrets";
 import { CREDENTIAL_PREFIX_RULES } from "../secrets/patterns";
 
@@ -50,7 +52,7 @@ export class StreamRedactor {
 		}
 
 		const values = new Set<string>();
-		const configured = await loadSecrets(cwd, getAgentDir());
+		const configured = await loadSecrets(cwd, getAgentDir(), isProjectTrusted(cwd, boundSettings()));
 		for (const entry of configured) {
 			if (entry.type === "plain" && entry.content.length >= MIN_PLAIN_SECRET_LENGTH) values.add(entry.content);
 		}

@@ -6,6 +6,7 @@ import { cfgEditModelVariants } from "@oh-my-pi/pi-coding-agent/edit/settings";
 import { cfgCompactionEnabled } from "@oh-my-pi/pi-coding-agent/session/context-settings";
 import { cfgProvidersMaxInFlightRequests, cfgTemperature } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { acquireFileLock, getProjectAgentDir, logger } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "../helpers/project-trust";
 import { readYaml, useSettingsSandbox, writeYaml } from "../helpers/tcodingagen35-settings";
 
 const INVALID_LIMITS = "Provider request limits must be positive numbers";
@@ -23,7 +24,7 @@ describe("Settings layer refresh", () => {
 	});
 
 	const writeConfig = (settings: Record<string, unknown>) => writeYaml(box.configPath, settings);
-	const init = (cwd = box.cwd) => Settings.init({ cwd, agentDir: box.agentDir });
+	const init = (cwd = box.cwd) => Settings.init({ cwd, agentDir: box.agentDir, overrides: trustProjects(box.path()) });
 	const writeProjectSettings = (project: string, settings: Record<string, unknown>) =>
 		Bun.write(path.join(getProjectAgentDir(project), "settings.json"), JSON.stringify(settings));
 

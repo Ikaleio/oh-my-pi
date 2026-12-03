@@ -14,6 +14,7 @@ import { executeBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-comm
 import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { getProjectDir, removeWithRetries, setProjectDir } from "@oh-my-pi/pi-utils";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 const originalProjectDir = getProjectDir();
 const EXTENSION_ROOTS: EffectiveExtensionRoots = {
@@ -93,20 +94,25 @@ describe("/reload-plugins runtime refresh", () => {
 		const agent = (description: string) =>
 			`---\nname: reload-agent\ndescription: ${description}\n---\nReload agent.\n`;
 		await Bun.write(agentFile, agent("VERSION_ONE"));
-		const taskTool = await TaskTool.create({
-			cwd: projectDir,
-			hasUI: false,
-			settings: Settings.isolated({}),
-			effectiveExtensionRoots: () => EXTENSION_ROOTS,
-			getSessionFile: () => null,
-			getSessionSpawns: () => "*",
-		} as unknown as ToolSession);
-		expect(taskTool.description).toContain("VERSION_ONE");
+		const releaseTrust = bindTrustedProjects(projectDir);
+		try {
+			const taskTool = await TaskTool.create({
+				cwd: projectDir,
+				hasUI: false,
+				settings: Settings.isolated({}),
+				effectiveExtensionRoots: () => EXTENSION_ROOTS,
+				getSessionFile: () => null,
+				getSessionSpawns: () => "*",
+			} as unknown as ToolSession);
+			expect(taskTool.description).toContain("VERSION_ONE");
 
-		await Bun.write(agentFile, agent("VERSION_TWO"));
-		await reloadPlugins(projectDir);
+			await Bun.write(agentFile, agent("VERSION_TWO"));
+			await reloadPlugins(projectDir);
 
-		expect(taskTool.description).toContain("VERSION_TWO");
-		expect(taskTool.description).not.toContain("VERSION_ONE");
+			expect(taskTool.description).toContain("VERSION_TWO");
+			expect(taskTool.description).not.toContain("VERSION_ONE");
+		} finally {
+			releaseTrust();
+		}
 	});
 });

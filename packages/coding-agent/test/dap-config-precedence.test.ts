@@ -3,6 +3,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { getAdapterConfigs } from "@oh-my-pi/pi-coding-agent/dap/config";
+import type { DapAdapterConfig } from "@oh-my-pi/pi-coding-agent/dap/types";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 const ADAPTER = "omp-precedence-probe";
 
@@ -22,7 +24,13 @@ describe("DAP config layering", () => {
 		);
 		await Bun.write(path.join(tempDir, "dap.json"), JSON.stringify({ [ADAPTER]: { command: "cwd-cmd" } }));
 
-		const adapter = getAdapterConfigs(tempDir)[ADAPTER];
+		const releaseTrust = bindTrustedProjects(tempDir);
+		let adapter: DapAdapterConfig | undefined;
+		try {
+			adapter = getAdapterConfigs(tempDir)[ADAPTER];
+		} finally {
+			releaseTrust();
+		}
 
 		expect(adapter?.command).toBe("cwd-cmd");
 		expect(adapter?.args).toEqual(["from-project"]);

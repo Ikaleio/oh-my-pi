@@ -25,6 +25,7 @@ import type {
 
 import { cfgDisabledExtensions } from "../extensibility/settings";
 import { cfgDisabledProviders } from "../config/model-settings";
+import { isProjectTrusted } from "../config/project-trust";
 
 // =============================================================================
 // Registry State
@@ -188,6 +189,7 @@ async function loadImpl<T>(
 	const disabledExtensionIds = new Set<string>(
 		options.disabledExtensions ?? (settings ? cfgDisabledExtensions.get(settings) : undefined) ?? [],
 	);
+	const untrustedProjectDrop = capability.requiresProjectTrust === true && ctx.projectTrusted !== true;
 
 	const results = await Promise.all(
 		providers.map(async provider => {
@@ -226,6 +228,7 @@ async function loadImpl<T>(
 				allWarnings.push(`[${provider.displayName}] Item missing _source metadata, skipping`);
 				continue;
 			}
+			if (untrustedProjectDrop && itemWithSource._source.level === "project") continue;
 
 			const extensionId = capability.toExtensionId?.(itemWithSource);
 			const isDisabled =
@@ -374,7 +377,8 @@ export async function loadCapability<T>(
 	const cwd = options.cwd ?? getProjectDir();
 	const home = os.homedir();
 	const repoRoot = await findRepoRoot(cwd);
-	const ctx: LoadContext = { cwd, home, repoRoot };
+	const projectTrusted = options.projectTrusted ?? isProjectTrusted(cwd, boundSettings());
+	const ctx: LoadContext = { cwd, home, repoRoot, projectTrusted };
 	if (options.agentDir !== undefined) ctx.agentDir = options.agentDir;
 	if (options.extensionRoots !== undefined) ctx.extensionRoots = options.extensionRoots;
 	const providers = filterProviders(capability, options);

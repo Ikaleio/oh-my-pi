@@ -13,7 +13,8 @@ export const cfgMcpEnableProjectConfig = register({
 		tab: "tools",
 		group: "Discovery & MCP",
 		label: "MCP Project Config",
-		description: "Load .mcp.json/mcp.json from project root",
+		description:
+			"Load project-level MCP servers (.mcp.json/mcp.json, .omp/mcp.json, other tools' project configs); only projects in workspace.trustedProjects load them",
 	},
 });
 

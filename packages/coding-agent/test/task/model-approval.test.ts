@@ -28,6 +28,7 @@ import {
 import { cfgTaskPerCallModelAllow, perCallModelEnabled } from "@oh-my-pi/pi-coding-agent/task/settings";
 import type { AgentSource } from "@oh-my-pi/pi-coding-agent/task/task-details";
 import { YAML } from "bun";
+import { trustProjects } from "../helpers/project-trust";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
 
 const target = createMockModel({ id: "target" });
@@ -534,7 +535,7 @@ describe("project settings and per-call grants", () => {
 	async function load(operator: Record<string, unknown>, repository?: Record<string, unknown>): Promise<Settings> {
 		await Bun.write(path.join(agentDir, "config.yml"), YAML.stringify(operator));
 		if (repository) writeRepositorySettings(repository);
-		return Settings.loadIsolated({ cwd: project, agentDir });
+		return Settings.loadIsolated({ cwd: project, agentDir, overrides: trustProjects(project) });
 	}
 
 	it("never grants through a project role, including one written mid-session", async () => {

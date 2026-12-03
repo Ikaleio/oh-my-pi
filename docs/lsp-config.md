@@ -26,7 +26,7 @@ OMP merges LSP config from multiple sources, lowest to highest precedence:
 |     Lowest | `~/lsp.json`, `~/.lsp.json`, `~/lsp.yaml`, `~/.lsp.yaml`, `~/lsp.yml`, `~/.lsp.yml`                          |
 |            | Plugin LSP configs (marketplace / `--plugin-dir` roots)                                                      |
 |            | User config dir: active native agent directory (`~/.omp/agent/lsp.*`)                       |
-|            | Cwd config dir: `<cwd>/.omp/lsp.*`                                                              |
+|            | Cwd config dir: `<cwd>/.omp/lsp.*` (trusted projects only)                                      |
 |    Highest | Cwd root: `<cwd>/lsp.*` and `<cwd>/.lsp.*`                                                                   |
 
 Each location accepts `.json`, `.yaml`, and `.yml`, including hidden variants. When multiple variants coexist in one location, precedence from highest to lowest is `lsp.json`, `.lsp.json`, `lsp.yaml`, `.lsp.yaml`, `lsp.yml`, `.lsp.yml`. All readable variants are merged; this is not a first-file-only search.
@@ -39,6 +39,8 @@ The native user config directory is the active agent directory: it follows `PI_C
 
 - User-wide preferences → active native agent directory's `lsp.json`
 - Project-specific overrides → `<cwd>/.omp/lsp.json`
+
+`<cwd>/.omp/lsp.*` is read only when the project is listed in `workspace.trustedProjects` (see [Settings → Trusted projects](./settings.md#trusted-projects)); the cwd-root `<cwd>/lsp.*` files load regardless.
 
 > **Note:** There is no separate configured-server mode: built-in defaults, partial overrides, and new custom servers all pass through the same root-marker/binary/`disabled` filter. A config that only sets `idleTimeoutMs` leaves server selection unchanged.
 

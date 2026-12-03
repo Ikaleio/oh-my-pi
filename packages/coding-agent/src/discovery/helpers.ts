@@ -17,6 +17,7 @@ import {
 	relativePathWithinNormalizedRoot,
 	tryParseJson,
 } from "@oh-my-pi/pi-utils";
+import { boundSettings } from "../capability";
 import type { ContextFile } from "../capability/context-file";
 import { invalidate as invalidateFsCache, readDirEntries, readFile } from "../capability/fs";
 import {
@@ -30,6 +31,7 @@ import {
 import type { Skill, SkillFrontmatter } from "../capability/skill";
 import type { CustomTool } from "../capability/tool";
 import type { LoadContext, LoadResult, SourceMeta } from "../capability/types";
+import { isProjectTrusted } from "../config/project-trust";
 import type { MCPRequestIdFormat } from "../mcp/types";
 import { type ConfiguredThinkingLevel } from "../utils/render-utils";
 import { parseConfiguredThinkingLevel } from "../thinking/levels";
@@ -1159,10 +1161,11 @@ export function registerPluginCacheInvalidator(invalidator: () => void): void {
 	pluginCacheInvalidators.add(invalidator);
 }
 
-/** The registry files {@link listClaudePluginRoots} reads for `home` and `cwd`. */
+/** The registry files {@link listClaudePluginRoots} reads for `home` and `cwd`; an untrusted project's registry is not one. */
 async function resolvePluginRegistryFiles(home: string, cwd: string | undefined) {
 	const ompRegistryPath = path.join(getPluginsDir(home), "installed_plugins.json");
-	const projectPath = cwd ? await resolveActiveProjectRegistryPath(cwd) : null;
+	const projectPath =
+		cwd && isProjectTrusted(cwd, boundSettings()) ? await resolveActiveProjectRegistryPath(cwd) : null;
 	const resolvedProjectPath =
 		projectPath && normalizePathForComparison(projectPath) !== normalizePathForComparison(ompRegistryPath)
 			? projectPath

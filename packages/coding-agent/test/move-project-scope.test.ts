@@ -22,6 +22,7 @@ import {
 } from "@oh-my-pi/pi-utils";
 import { IsolatedDaemon } from "./fixtures/daemon-harness";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { trustProjects } from "./helpers/project-trust";
 
 const mcpFixture = path.join(import.meta.dir, "fixtures", "readiness-mcp.ts");
 
@@ -100,7 +101,7 @@ describe("/move re-scopes project-discovered capabilities", () => {
 		setProjectDir(cwdA);
 
 		const authStorage = createInMemoryAuthStorage();
-		const settings = await Settings.loadIsolated({ cwd: cwdA, agentDir });
+		const settings = await Settings.loadIsolated({ cwd: cwdA, agentDir, overrides: trustProjects(cwdA, cwdB) });
 		const sessionManager = SessionManager.create(cwdA, SessionManager.getDefaultSessionDir(cwdA, agentDir));
 		let session: AgentSession | undefined;
 		let mcpManager: MCPManager | undefined;

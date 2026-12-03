@@ -18,6 +18,7 @@ import { cfgBashPatterns } from "@oh-my-pi/pi-coding-agent/exec/settings";
 import { cfgModelRoles } from "@oh-my-pi/pi-coding-agent/config/model-settings";
 import { cfgSearxngEndpoint } from "@oh-my-pi/pi-coding-agent/web/settings";
 import type { InternalWriteResult } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
+import { trustProjects } from "../helpers/project-trust";
 
 function sessionWith(settings: Settings, caller: Partial<ToolSession> = {}): ToolSession {
 	return { settings, hasUI: true, settingsApproval: true, taskDepth: 0, ...caller } as unknown as ToolSession;
@@ -246,7 +247,7 @@ describe("CfgProtocolHandler", () => {
 		const asked: CfgChangeRequest[] = [];
 		const approveAll = (settings: Settings) => captureApproval(settings, "once", asked);
 
-		const settings = await Settings.loadIsolated({ cwd: projectDir, agentDir });
+		const settings = await Settings.loadIsolated({ cwd: projectDir, agentDir, overrides: trustProjects(dir.path()) });
 		approveAll(settings);
 		const saved = await write("cfg://bash/patterns/save", '[{"match":"git *","approval":"allow"}]', settings);
 		expect(asked[0]?.shadowedBy).toBeUndefined();
@@ -258,7 +259,7 @@ describe("CfgProtocolHandler", () => {
 		]);
 
 		// A project `[]` resets the list, so the saved global rules do not take effect there.
-		const reset = await Settings.loadIsolated({ cwd: resetDir, agentDir });
+		const reset = await Settings.loadIsolated({ cwd: resetDir, agentDir, overrides: trustProjects(dir.path()) });
 		approveAll(reset);
 		const shadowed = await write("cfg://bash/patterns/save", '[{"match":"ls *","approval":"allow"}]', reset);
 		expect(asked[1]?.shadowedBy).toContain("project config");

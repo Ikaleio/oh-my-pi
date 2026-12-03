@@ -3,7 +3,11 @@ import * as path from "node:path";
 import { withReadProject, writeReadMcp } from "./helpers/Ucodingagen24";
 
 it("omp read resolves native, opaque, wrapped, and skill MCP resources and reports missing resources", async () => {
-	await withReadProject(async ({ projectDir, read }) => {
+	await withReadProject(async ({ projectDir, agentDir, read }) => {
+		await Bun.write(
+			path.join(agentDir, "config.yml"),
+			`workspace:\n  trustedProjects: [${JSON.stringify(projectDir)}]\n`,
+		);
 		const local = path.join(projectDir, ".omp", "skills", "local-skill");
 		const remote = "skill://fixture/remote-skill/SKILL.md";
 		const resources = ["test://alpha", "urn:fixture:gamma", "test://beta", remote];

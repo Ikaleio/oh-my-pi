@@ -26,8 +26,9 @@ The native provider is the recommended format for new projects. It reads from yo
 | `~/.omp/agent/RULES.md`                       | User    | User-level sticky rule content. Loaded as an always-apply rule, not as a context file.                                                                                                                                                                                                                                        |
 | `<nearest-non-empty-ancestor>/.omp/RULES.md`  | Project | Project sticky content, but only when `RULES.md` exists in the same nearest non-empty `.omp/` directory selected by the walk.                                                                                                                                                                                                 |
 
-Two details matter:
+Three details matter:
 
+- **Project `.omp/` files need a trusted project.** The project rows above are read only when the project is listed in `workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects). Other project context files (standalone `AGENTS.md`, `CLAUDE.md`, `.claude/`, and so on) load regardless.
 - **The nearest non-empty `.omp/` directory owns native project discovery.** Discovery starts in the current working directory and climbs toward the repository root. Once it finds a non-empty `.omp/`, it stops; native `AGENTS.md` and `RULES.md` are each read from that directory only. A missing file does not make discovery continue upward.
 - **Empty directories and files contribute nothing.** An empty `.omp/` directory is skipped during the walk. In the selected non-empty directory, an empty `AGENTS.md` or `RULES.md` contributes nothing.
 
@@ -281,6 +282,7 @@ Browse the ids interactively with `/extensions`, which lists every discovered co
 
 ### A file is not loaded
 
+- Native project context (`.omp/AGENTS.md`, `.omp/RULES.md`) is skipped unless the project is listed in `workspace.trustedProjects`, and so is a project `.omp/config.yml` (including its `disabledProviders` and `contextFiles.extra`).
 - Native project context is read only from the nearest non-empty `.omp/` directory. That directory must contain a non-empty `AGENTS.md`; if it does not, discovery does not continue to a farther native directory.
 - A standalone `CLAUDE.md` is handled by `claude-md`, not `native`.
 - `.claude/CLAUDE.md` is read only from the current working directory's config directory — not from every ancestor.

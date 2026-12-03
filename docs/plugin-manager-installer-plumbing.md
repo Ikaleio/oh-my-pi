@@ -53,6 +53,8 @@ Project-root resolution first walks upward for the nearest `.omp/`; only when no
 
 Project-local overrides are searched through project config directories as `plugin-overrides.json` (normally `<project>/.omp/plugin-overrides.json`). Overrides are read-only from manager/loader perspective and can disable plugins or override features/settings.
 
+The loader reads project plugin installs and `plugin-overrides.json` only in a trusted project (`workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects)); otherwise only user-scoped plugins load.
+
 Marketplace installs add registry and cache state alongside those runtime entries:
 
 - user data root `marketplaces.json` (`~/.omp/marketplaces.json` by default) — configured marketplace catalogs

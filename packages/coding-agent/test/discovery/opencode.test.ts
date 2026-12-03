@@ -41,7 +41,13 @@ describe("OpenCode MCP discovery", () => {
 	}
 
 	async function loadServers(): Promise<MCPServer[]> {
-		return (await loadCapability<MCPServer>(mcpCapability.id, { cwd: project, providers: ["opencode"] })).items;
+		return (
+			await loadCapability<MCPServer>(mcpCapability.id, {
+				cwd: project,
+				providers: ["opencode"],
+				projectTrusted: true,
+			})
+		).items;
 	}
 
 	test.each<[string, string, string | object, Partial<MCPServer>]>([

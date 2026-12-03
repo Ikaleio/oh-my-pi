@@ -31,6 +31,8 @@ beforeEach(async () => {
 	agentTmp = await TempDir.create("@commit-extension-provider-agent-");
 	setProjectDir(tmp.path());
 	setAgentDir(agentTmp.path());
+	// Trust the fixture project so its `.omp/settings.json` (extension + commit model role) loads.
+	await Bun.write(agentTmp.join("config.yml"), `workspace:\n  trustedProjects: [${JSON.stringify(tmp.path())}]\n`);
 
 	const extensionPath = tmp.join("provider.ts");
 	await Bun.write(

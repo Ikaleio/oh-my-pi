@@ -18,6 +18,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/session/model-compaction-threshold";
 import { compactionThresholdSettings, createSubagentSettings } from "@oh-my-pi/pi-coding-agent/task/executor";
 import { cfgTaskAgentCompactionThresholdOverrides as agentOverrides } from "@oh-my-pi/pi-coding-agent/task/settings";
+import { trustProjects } from "../helpers/project-trust";
 
 const OVERRIDES = "task.agentCompactionThresholdOverrides";
 const tiers = { standard: 272_000, extended: 1_050_000 };
@@ -142,7 +143,7 @@ describe("compaction.modelThresholds", () => {
 		await withConfigDirs(async ({ agentDir, cwd }) => {
 			const projectThresholds = { compaction: { modelThresholds: { "deepseek/v4": 50000 } } };
 			await Bun.write(path.join(getProjectAgentDir(cwd), "settings.json"), JSON.stringify(projectThresholds));
-			const settings = await Settings.loadReadOnly({ agentDir, cwd });
+			const settings = await Settings.loadReadOnly({ agentDir, cwd, overrides: trustProjects(cwd) });
 			const other = { provider: "deepseek", id: "r2" } as Model;
 			expect(() => setPoint(settings, deepseek, "90k")).toThrow("project config");
 			expect(resolve(settings, deepseek)).toMatchObject({ baseWindowTokens: 50000 });

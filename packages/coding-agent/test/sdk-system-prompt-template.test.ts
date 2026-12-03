@@ -6,6 +6,7 @@ import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
 import { buildSessionContextView } from "@oh-my-pi/pi-coding-agent/session/context-view";
 import { cfgSystemPromptTemplates } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { CONFIG_DIR_NAME, getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils";
+import { trustProjects } from "./helpers/project-trust";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 const MALFORMED = "{% if eagerTasks %}";
@@ -28,7 +29,12 @@ async function start(options: Partial<CreateAgentSessionOptions>, nativeTemplate
 	const cwd = kit.dir.join("project");
 	if (nativeTemplate !== undefined)
 		await Bun.write(kit.dir.join("project", CONFIG_DIR_NAME, "SYSTEM_TEMPLATE.md"), nativeTemplate);
-	return kit.start({ cwd, agentDir: kit.dir.join("agent"), settings: Settings.isolated(), ...options });
+	return kit.start({
+		cwd,
+		agentDir: kit.dir.join("agent"),
+		settings: Settings.isolated(trustProjects(cwd)),
+		...options,
+	});
 }
 
 describe("SDK systemPrompt replacements", () => {
@@ -73,7 +79,11 @@ describe("SDK systemPrompt replacements", () => {
 	it("applies task.eager to the main agent prompt only, never to subagents", async () => {
 		const render = async (taskDepth: number) => {
 			const session = await start(
-				{ systemPrompt: prompt => prompt, settings: Settings.isolated({ "task.eager": "always" }), taskDepth },
+				{
+					systemPrompt: prompt => prompt,
+					settings: Settings.isolated({ ...trustProjects(kit.dir.join("project")), "task.eager": "always" }),
+					taskDepth,
+				},
 				"{% if eagerTasks %}EAGER{% else %}MODEL_POLICY{% endif %}",
 			);
 			return session.systemPrompt.join("\n\n");

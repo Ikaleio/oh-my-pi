@@ -63,8 +63,9 @@ async function ifNonEmptyDir(...seg: string[]): Promise<string | null> {
 async function getConfigDirs(ctx: LoadContext): Promise<Array<{ dir: string; level: "user" | "project" }>> {
 	const result: Array<{ dir: string; level: "user" | "project" }> = [];
 
+	// An untrusted project's `.omp/` is never read (see LoadContext.projectTrusted).
 	const projectDir =
-		normalizePathForComparison(ctx.cwd) === normalizePathForComparison(ctx.home)
+		!ctx.projectTrusted || normalizePathForComparison(ctx.cwd) === normalizePathForComparison(ctx.home)
 			? null
 			: await ifNonEmptyDir(ctx.cwd, PATHS.projectDir);
 	if (projectDir) result.push({ dir: projectDir, level: "project" });
@@ -99,8 +100,12 @@ export function getAncestorDirs(cwd: string, stopAt?: string | null): Array<{ di
 	return ancestors;
 }
 
-/** Skip user config roots without stopping the project walk at those directories. */
+/**
+ * Project directories whose `.omp/` may hold project config, nearest first. Skips user config
+ * roots without stopping the walk there; yields nothing for an untrusted project.
+ */
 export async function* getProjectAncestorDirs(ctx: LoadContext): AsyncGenerator<{ dir: string; depth: number }> {
+	if (!ctx.projectTrusted) return;
 	const home = normalizePathForComparison(ctx.home);
 	for (const ancestor of getAncestorDirs(ctx.cwd, ctx.repoRoot ?? ctx.home)) {
 		if (normalizePathForComparison(ancestor.dir) === home || isUserConfigRoot(ancestor.dir)) continue;
@@ -114,6 +119,7 @@ export async function* getProjectAncestorDirs(ctx: LoadContext): AsyncGenerator<
  * project: `~/.omp` is the user config root, so a cwd under home (temp dirs on
  * Windows, scratch folders) must not load its SYSTEM.md/RULES.md/AGENTS.md as
  * project config — that also bypasses an overridden agent dir or profile.
+ * None for an untrusted project.
  */
 async function findNearestProjectConfigDir(ctx: LoadContext): Promise<{ dir: string; depth: number } | null> {
 	for await (const ancestor of getProjectAncestorDirs(ctx)) {
@@ -236,12 +242,16 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	// User scope tracks the active profile via getAgentDir() (not ctx.home), so it
 	// stays in sync with getMCPConfigPath("user") and the /mcp config writer.
 	const userAgentDir = getAgentDir();
-	const paths = [
-		{ path: path.join(ctx.cwd, PATHS.projectDir, "mcp.json"), level: "project" as const },
-		{ path: path.join(ctx.cwd, PATHS.projectDir, ".mcp.json"), level: "project" as const },
-		{ path: path.join(userAgentDir, "mcp.json"), level: "user" as const },
-		{ path: path.join(userAgentDir, ".mcp.json"), level: "user" as const },
+	const paths: Array<{ path: string; level: "user" | "project" }> = [
+		{ path: path.join(userAgentDir, "mcp.json"), level: "user" },
+		{ path: path.join(userAgentDir, ".mcp.json"), level: "user" },
 	];
+	if (ctx.projectTrusted) {
+		paths.unshift(
+			{ path: path.join(ctx.cwd, PATHS.projectDir, "mcp.json"), level: "project" },
+			{ path: path.join(ctx.cwd, PATHS.projectDir, ".mcp.json"), level: "project" },
+		);
+	}
 
 	const contents = await Promise.allSettled(
 		paths.map(async p => {

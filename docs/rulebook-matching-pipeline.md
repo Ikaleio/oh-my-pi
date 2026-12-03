@@ -71,7 +71,7 @@ Loads `.omp` rules from:
 - sticky user rule: `<active-native-agent-dir>/RULES.md`
 - sticky project rule: `RULES.md` from the nearest non-empty `.omp/` directory selected while walking from cwd toward the repository root; OMP does not continue farther when that directory lacks the file
 
-The active native agent directory is `~/.omp/agent` by default, follows named profiles, and honors `PI_CODING_AGENT_DIR`.
+The active native agent directory is `~/.omp/agent` by default, follows named profiles, and honors `PI_CODING_AGENT_DIR`. Project rules and the sticky project rule are read only in a project listed in `workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects).
 
 Normalization:
 

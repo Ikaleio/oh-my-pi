@@ -68,6 +68,11 @@ describe("runSkillsCommand", () => {
 	});
 });
 
+/** Global config.yml block trusting `directory`, so its `.omp/config.yml` loads. */
+function trustedProjectConfig(): string {
+	return `workspace:\n  trustedProjects: [${JSON.stringify(directory)}]\n`;
+}
+
 describe("handleSkillList", () => {
 	// `Settings.init({ cwd })` returns an existing singleton unchanged, so start from none.
 	beforeEach(() => {
@@ -104,6 +109,7 @@ describe("handleSkillList", () => {
 			path.join(directory, ".omp", "config.yml"),
 			"skills:\n  customDirectories:\n    - first\n    - second\n",
 		);
+		await Bun.write(path.join(getAgentDir(), "config.yml"), trustedProjectConfig());
 
 		const { code, stdout, stderr } = await list(directory, false);
 
@@ -120,7 +126,7 @@ describe("handleSkillList", () => {
 		for (const name of ["alpha", "beta"]) await writeSkill(skillsRoot, name);
 		await Bun.write(
 			path.join(getAgentDir(), "config.yml"),
-			`skills:\n  customDirectories:\n    - ${JSON.stringify(skillsRoot)}\n  manualSkills:\n    - alpha\n`,
+			`skills:\n  customDirectories:\n    - ${JSON.stringify(skillsRoot)}\n  manualSkills:\n    - alpha\n${trustedProjectConfig()}`,
 		);
 		await fs.mkdir(directory, { recursive: true });
 		const hidden = async () => {
