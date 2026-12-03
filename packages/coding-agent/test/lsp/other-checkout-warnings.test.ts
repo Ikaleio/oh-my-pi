@@ -23,6 +23,7 @@ import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import type { LspParams } from "@oh-my-pi/pi-coding-agent/tools/details/lsp";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import type { FakeLspOptions } from "../fixtures/fake-lsp-server";
+import { bindTrustedProjects } from "../helpers/project-trust";
 
 const EXT = ".lsp-checkout";
 const FILE = `target${EXT}`;
@@ -36,10 +37,13 @@ let cwd: string;
 let checkout: string;
 let queriedFile: string;
 let otherFile: string;
+let releaseTrust: () => void;
 
 beforeEach(async () => {
 	dir = await TempDir.create("@omp-lsp-checkout-");
 	const root = await fs.realpath(dir.path());
+	// Trusted, so the checkouts' own `lsp.json` loads.
+	releaseTrust = bindTrustedProjects(root);
 	cwd = path.join(root, "main");
 	checkout = path.join(root, "feature");
 	const alias = path.join(root, "feature-link");
@@ -57,6 +61,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	await shutdownAll();
+	releaseTrust();
 	configCache.delete(cwd);
 	await dir.remove();
 });

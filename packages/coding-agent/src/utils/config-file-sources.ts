@@ -34,11 +34,16 @@ export interface ConfigFileSourcesOptions<T> {
 	pluginRootSource?: (root: ClaudePluginRoot) => ConfigFileSource<T>;
 }
 
+/** The file names a config base covers: `"lsp"` → `lsp.json`, `.lsp.json`, `lsp.yaml`, `.lsp.yaml`, `lsp.yml`, `.lsp.yml`. */
+export function configFileNames(base: string): string[] {
+	return [`${base}.json`, `.${base}.json`, `${base}.yaml`, `.${base}.yaml`, `${base}.yml`, `.${base}.yml`];
+}
+
 /**
- * Config sources for base name `base` — `"lsp"` covers `lsp.json`/`.lsp.json`/`lsp.yaml`/`.lsp.yaml`/
- * `lsp.yml`/`.lsp.yml` — in priority order: cwd files, project config dirs, user config dirs,
- * plugin roots (plus {@link ConfigFileSourcesOptions.pluginRootSource} per root), then home-directory
- * files. Lowest priority comes last, so callers merge over a reversed list.
+ * Config sources for base name `base` (see {@link configFileNames}) in priority order: cwd files and project config
+ * dirs (trusted projects only, see `workspace.trustedProjects`), user config dirs, plugin roots (plus
+ * {@link ConfigFileSourcesOptions.pluginRootSource} per root), then home-directory files. Lowest priority comes last,
+ * so callers merge over a reversed list.
  */
 export function configFileSources<T>(
 	base: string,
@@ -46,7 +51,7 @@ export function configFileSources<T>(
 	adapt: ConfigFileAdapter<T>,
 	options: ConfigFileSourcesOptions<T> = {},
 ): ConfigFileSource<T>[] {
-	const filenames = [`${base}.json`, `.${base}.json`, `${base}.yaml`, `.${base}.yaml`, `${base}.yml`, `.${base}.yml`];
+	const filenames = configFileNames(base);
 	const sources: ConfigFileSource<T>[] = [];
 	const addDir = (dir: string): void => {
 		for (const filename of filenames) {
@@ -54,10 +59,10 @@ export function configFileSources<T>(
 		}
 	};
 
-	addDir(cwd);
-
-	// An untrusted project's `.omp/` is not read.
+	// An untrusted project's own config is not read: neither cwd `lsp.json`/`dap.json`-style files, which can name
+	// commands to launch, nor its `.omp/`.
 	const project = isProjectTrusted(cwd, boundSettings());
+	if (project) addDir(cwd);
 	for (const dir of getConfigDirPaths("", { user: false, project, cwd })) addDir(dir);
 
 	for (const dir of getConfigDirPaths("", { user: true, project: false })) addDir(dir);

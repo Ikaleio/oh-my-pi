@@ -1,10 +1,15 @@
 /**
  * Startup notice for an untrusted project (`workspace.trustedProjects`, see `config/project-trust.ts`)
- * whose own omp config discovery skipped: its `.omp/` directory and project-level MCP servers.
+ * whose own omp config discovery skipped: its `.omp/` directory, project-level MCP servers, and cwd `lsp.*` / `dap.*`.
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import { CONFIG_DIR_NAME, MAIN_CONFIG_FILENAMES, pathIsWithinLexical } from "@oh-my-pi/pi-utils";
+import {
+	CONFIG_DIR_NAME,
+	MAIN_CONFIG_FILENAMES,
+	normalizePathForComparison,
+	pathIsWithinLexical,
+} from "@oh-my-pi/pi-utils";
 import { loadCapability } from "../capability";
 import { findRepoRoot, readDirEntries } from "../capability/fs";
 import { type MCPServer, mcpCapability } from "../capability/mcp";
@@ -12,6 +17,7 @@ import type { LoadContext } from "../capability/types";
 import { isProjectTrusted } from "../config/project-trust";
 import type { Settings } from "../config/settings";
 import { cfgMcpEnableProjectConfig } from "../mcp/settings";
+import { configFileNames } from "../utils/config-file-sources";
 import { shortenPath } from "../utils/render-utils";
 import { getProjectAncestorDirs } from "./builtin";
 
@@ -35,8 +41,9 @@ async function findProjectConfigDir(ctx: LoadContext): Promise<string | undefine
 export async function describeSkippedProjectConfig(cwd: string, settings: Settings): Promise<string | undefined> {
 	if (isProjectTrusted(cwd, settings)) return undefined;
 	const repoRoot = await findRepoRoot(cwd);
+	const home = os.homedir();
 	// Probe as if trusted to name what the gate kept out; nothing here reaches the session.
-	const configDir = await findProjectConfigDir({ cwd, home: os.homedir(), repoRoot, projectTrusted: true });
+	const configDir = await findProjectConfigDir({ cwd, home, repoRoot, projectTrusted: true });
 	const mcpSources: string[] = [];
 	if (cfgMcpEnableProjectConfig.get(settings)) {
 		const { all } = await loadCapability<MCPServer>(mcpCapability.id, { cwd, projectTrusted: true });
@@ -47,11 +54,20 @@ export async function describeSkippedProjectConfig(cwd: string, settings: Settin
 			mcpSources.push(source);
 		}
 	}
-	if (!configDir && mcpSources.length === 0) return undefined;
+	// Cwd `lsp.*` / `dap.*` (see `configFileSources`); in the home directory those are user config.
+	const rootFiles: string[] = [];
+	if (normalizePathForComparison(cwd) !== normalizePathForComparison(home)) {
+		for (const name of ["lsp", "dap"].flatMap(configFileNames)) {
+			const file = path.join(cwd, name);
+			if (await Bun.file(file).exists()) rootFiles.push(file);
+		}
+	}
+	if (!configDir && mcpSources.length === 0 && rootFiles.length === 0) return undefined;
 
 	const skipped: string[] = [];
 	if (configDir) skipped.push(`project config in ${shortenPath(configDir)}`);
 	if (mcpSources.length > 0) skipped.push(`MCP servers from ${mcpSources.map(p => shortenPath(p)).join(", ")}`);
+	if (rootFiles.length > 0) skipped.push(`LSP/DAP config ${rootFiles.map(p => shortenPath(p)).join(", ")}`);
 	const root = shortenPath(repoRoot ?? path.resolve(cwd));
 	const configPath = shortenPath(path.join(settings.getAgentDir(), MAIN_CONFIG_FILENAMES[0]));
 	return `Untrusted project: skipped ${skipped.join(" and ")}. To load them, add ${JSON.stringify(root)} to workspace.trustedProjects in ${configPath}.`;

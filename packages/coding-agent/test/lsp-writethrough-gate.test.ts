@@ -9,6 +9,7 @@ import { configCache } from "@oh-my-pi/pi-coding-agent/lsp/config";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 // Issue #18205: `write`/`edit` started language servers even with `lsp.enabled: false`.
 // The observable contract is that no LSP client is ever created for the project, so the
@@ -44,9 +45,12 @@ function createSession(cwd: string, enabled: boolean): ToolSession {
 
 describe("lsp.enabled gates the write/edit writethrough (#18205)", () => {
 	let cwd: string;
+	let releaseTrust: () => void;
 
 	beforeEach(async () => {
 		cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-lsp-writethrough-gate-"));
+		// Trusted, so the project's own `lsp.json` loads.
+		releaseTrust = bindTrustedProjects(cwd);
 		// A real stub language server: reaching it means a process was spawned and handshook.
 		await Bun.write(
 			path.join(cwd, "lsp.json"),
@@ -65,6 +69,7 @@ describe("lsp.enabled gates the write/edit writethrough (#18205)", () => {
 
 	afterEach(async () => {
 		await shutdownAll();
+		releaseTrust();
 		configCache.delete(cwd);
 		await removeWithRetries(cwd);
 	});

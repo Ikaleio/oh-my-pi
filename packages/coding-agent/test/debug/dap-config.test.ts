@@ -24,7 +24,12 @@ const EXECUTABLE = process.platform === "win32" ? "@echo off\r\n" : "#!/bin/sh\n
 const GO_MAIN = "package main\n\nfunc main() {}\n";
 const goMod = (module: string) => `module ${module}\n\ngo 1.22\n`;
 
-/** A temp project holding `files`; values equal to `EXECUTABLE` become executable, objects become JSON. */
+const trustReleases: Array<() => void> = [];
+
+/**
+ * A temp project holding `files`; values equal to `EXECUTABLE` become executable, objects become JSON. Trusted
+ * (`workspace.trustedProjects`) until the test ends, so its own `dap.*` files and `.omp/` load.
+ */
 async function project(files: Record<string, string | object>): Promise<string> {
 	const cwd = await tempDir("omp-dap-config-");
 	for (const file in files) {
@@ -34,6 +39,7 @@ async function project(files: Record<string, string | object>): Promise<string> 
 		await fs.writeFile(target, typeof content === "string" ? content : JSON.stringify(content));
 		if (content === EXECUTABLE) await fs.chmod(target, 0o755);
 	}
+	trustReleases.push(bindTrustedProjects(cwd));
 	return cwd;
 }
 
@@ -44,6 +50,7 @@ function selectedCommand(selection: LaunchAdapterSelection): string {
 
 afterEach(async () => {
 	vi.restoreAllMocks();
+	for (const release of trustReleases.splice(0).reverse()) release();
 	for (const key of ["OMP_PLUGIN_DIR", "OMP_MARKETPLACE_DIR"] as const) {
 		if (ORIGINAL_ENV[key] === undefined) delete process.env[key];
 		else process.env[key] = ORIGINAL_ENV[key];
@@ -106,13 +113,7 @@ describe("DAP adapter configuration", () => {
 			].join("\n"),
 		});
 
-		const releaseTrust = bindTrustedProjects(cwd);
-		let selected: LaunchAdapterSelection;
-		try {
-			selected = selectLaunchAdapter("Main.kt", cwd);
-		} finally {
-			releaseTrust();
-		}
+		const selected = selectLaunchAdapter("Main.kt", cwd);
 		if (selected.kind !== "adapter") throw new Error("expected the YAML adapter");
 		expect(selected.adapter.name).toBe("yaml-kotlin");
 		expect(selected.adapter.launchDefaults).toEqual({ request: "launch", projectRoot: "." });

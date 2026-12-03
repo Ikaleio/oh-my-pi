@@ -351,10 +351,11 @@ In an untrusted project `omp` does not read the project's `.omp/` directory at a
 - `.omp/mcp.json`, `.omp/lsp.*`, `.omp/dap.*`, `.omp/ssh.json`, `.omp/WATCHDOG.*`, `.omp/secrets.yml`, and `.omp/skills.lock.json`
 - project plugin installs (`.omp/plugins/…`) and `.omp/plugin-overrides.json`
 - project-level MCP servers from **every** source: root `mcp.json` / `.mcp.json`, `.omp/mcp.json`, `.claude/.mcp.json`, and Codex, OpenCode, Cursor, and other tools' project MCP configs (see [MCP configuration](./mcp-config.md))
+- project-root LSP and DAP config (`lsp.*` / `.lsp.*`, `dap.*` / `.dap.*` in the working directory), which can name commands to launch
 
-Unchanged in an untrusted project: user-level config under `~/.omp/agent/`, other tools' non-MCP project config (for example `.claude/` skills and commands, `.agents/`), project context files such as `AGENTS.md` and `CLAUDE.md` (only `.omp/AGENTS.md` is skipped), project-root `lsp.json` / `dap.json` / `ssh.json`, and project-root `WATCHDOG.md`.
+Unchanged in an untrusted project: user-level config under `~/.omp/agent/`, other tools' non-MCP project config (for example `.claude/` skills and commands, `.agents/`), project context files such as `AGENTS.md` and `CLAUDE.md` (only `.omp/AGENTS.md` is skipped), project-root `ssh.json`, and project-root `WATCHDOG.md`.
 
-When an untrusted project has a non-empty `.omp/` (ignoring `omp`'s own `plans/` and `ratchet/` state) or project MCP config, `omp` prints one warning naming what it skipped — as a startup notification in interactive mode, on stderr in print, RPC, and ACP modes:
+When an untrusted project has a non-empty `.omp/` (ignoring `omp`'s own `plans/` and `ratchet/` state), project MCP config, or project-root LSP/DAP config, `omp` prints one warning naming what it skipped — as a startup notification in interactive mode, on stderr in print, RPC, and ACP modes:
 
 ```text
 Untrusted project: skipped project config in ~/code/repo/.omp and MCP servers from ~/code/repo/.mcp.json. To load them, add "~/code/repo" to workspace.trustedProjects in ~/.omp/agent/config.yml.
