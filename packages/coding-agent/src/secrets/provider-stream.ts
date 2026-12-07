@@ -71,14 +71,23 @@ export function obfuscateProviderStream(
 	return out;
 }
 
+/** An open text or thinking block: the redacted text already shown, and the raw text still held. */
+interface OpenText {
+	shown: string;
+	held: string;
+}
+
 /**
  * A raw delta or growing partial can split a literal, a regex match (including
- * lookaround), or a JSON escape. Hold content until its block is complete;
- * project one replacement delta for consumers that don't read end events.
+ * lookaround), or a JSON escape. Text and thinking are shown up to the last cut
+ * that splits none ({@link SecretObfuscator.streamablePrefixEnd}); tool arguments
+ * are held until their block is complete. The end of a block projects one delta
+ * with whatever was still held, for consumers that don't read end events.
  */
 class StreamProjector {
 	readonly #complete = new Map<number, Block>();
 	readonly #pending = new Map<number, DeltaEvent["type"]>();
+	readonly #open = new Map<number, OpenText>();
 	#lastIndex = -1;
 
 	constructor(
@@ -91,6 +100,7 @@ class StreamProjector {
 		if (event.type === "start") {
 			this.#complete.clear();
 			this.#pending.clear();
+			this.#open.clear();
 			this.#lastIndex = -1;
 			this.out.push({ ...event, partial: this.#partial(event.partial) });
 			return;
@@ -100,7 +110,12 @@ class StreamProjector {
 		const source = partial.content[contentIndex];
 		switch (event.type) {
 			case "text_delta":
-			case "thinking_delta":
+			case "thinking_delta": {
+				this.#pending.set(contentIndex, event.type);
+				const delta = this.#release(contentIndex, event.delta);
+				if (delta) this.out.push({ ...event, delta, partial: this.#partial(partial) });
+				return;
+			}
 			case "toolcall_delta":
 				this.#pending.set(contentIndex, event.type);
 				return;
@@ -141,6 +156,22 @@ class StreamProjector {
 		}
 	}
 
+	/** Add `delta` to an open block and return the redacted text that can be shown now. */
+	#release(index: number, delta: string): string {
+		let open = this.#open.get(index);
+		if (open === undefined) this.#open.set(index, (open = { shown: "", held: "" }));
+		open.held += delta;
+		const { held } = open;
+		return this.obfuscator.withOutputRedaction(() => {
+			const end = this.obfuscator.streamablePrefixEnd(held);
+			if (end === 0) return "";
+			const released = maskReplayText(this.obfuscator, held.slice(0, end), this.canonicalize);
+			open.held = held.slice(end);
+			open.shown += released;
+			return released;
+		});
+	}
+
 	#partial(message: AssistantMessage): AssistantMessage {
 		// Provider events can all reference the same mutable message, even if a
 		// future block is already present by the time we read the start event.
@@ -177,13 +208,21 @@ class StreamProjector {
 					content.push(block);
 			}
 		}
-		return this.obfuscator.withOutputRedaction(() =>
+		const view = this.obfuscator.withOutputRedaction(() =>
 			maskAssistantMessage(
 				this.obfuscator,
 				{ ...message, content, providerPayload: undefined, fallbackCreditHandle: undefined },
 				this.canonicalize,
 			),
 		);
+		// Open blocks were masked empty: their shown text is already redacted.
+		const shown = view.content.map((block, index): Block => {
+			const text = this.#complete.has(index) ? undefined : this.#open.get(index)?.shown;
+			if (!text) return block;
+			if (block.type === "text") return { ...block, text };
+			return block.type === "thinking" ? { ...block, thinking: text } : block;
+		});
+		return { ...view, content: shown };
 	}
 
 	#completeBlock(message: AssistantMessage, index: number, block: Block): AssistantMessage {
@@ -199,10 +238,17 @@ class StreamProjector {
 
 	#emitDelta(type: DeltaEvent["type"], contentIndex: number, partial: AssistantMessage, complete: boolean): void {
 		const block = partial.content[contentIndex];
-		if (type === "text_delta" && block?.type === "text" && block.text) {
-			this.out.push({ type, contentIndex, partial, delta: block.text });
-		} else if (type === "thinking_delta" && block?.type === "thinking" && block.thinking) {
-			this.out.push({ type, contentIndex, partial, delta: block.thinking });
+		// A block whose final text replaced what was shown has no delta; its end event carries the text.
+		const unshown = (text: string): string => {
+			const shown = this.#open.get(contentIndex)?.shown ?? "";
+			return text.startsWith(shown) ? text.slice(shown.length) : "";
+		};
+		if (type === "text_delta" && block?.type === "text") {
+			const delta = unshown(block.text);
+			if (delta) this.out.push({ type, contentIndex, partial, delta });
+		} else if (type === "thinking_delta" && block?.type === "thinking") {
+			const delta = unshown(block.thinking);
+			if (delta) this.out.push({ type, contentIndex, partial, delta });
 		} else if (type === "toolcall_delta" && block?.type === "toolCall" && complete) {
 			const delta = JSON.stringify(block.arguments);
 			const call = { ...block };
@@ -220,6 +266,15 @@ class StreamProjector {
 		for (const [index, type] of this.#pending) this.#emitDelta(type, index, result, false);
 		return result;
 	}
+}
+
+/** Mask assistant text as {@link maskAssistantMessage} masks a text or thinking block, for an obfuscator without regex entries. */
+function maskReplayText(
+	obfuscator: SecretObfuscator,
+	text: string,
+	canonicalize = (raw: string): string => canonicalizeSecretWireReferences(obfuscator, raw),
+): string {
+	return obfuscator.stripUnsafeFriendlyPlaceholderPrefixes(obfuscator.obfuscate(canonicalize(text)), new Set());
 }
 
 /** Mask a settled message without touching clean signed replay or encrypted bytes. */

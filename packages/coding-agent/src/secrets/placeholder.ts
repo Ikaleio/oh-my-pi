@@ -384,6 +384,12 @@ export function buildPlaceholder(hint: PlaceholderCaseHint | undefined, base: st
 /** Regex matching `$$HASH$$`, `$$HASH:U$$`, and `$$FRIENDLY_HASH(:hint)$$` placeholders. */
 export const PLACEHOLDER_RE = /\$\$(?:[A-Z0-9]+_)?[A-Z0-9]{4,}(?::[ULCM])?\$\$/g;
 
+/** Every {@link PLACEHOLDER_RE} candidate (group 1), including one that opens on another's closing `$$`. */
+export const OVERLAPPING_PLACEHOLDER_RE = new RegExp(`(?=(${PLACEHOLDER_RE.source}))`, "g");
+
+/** The end of a growing text that more text could complete into a placeholder. */
+export const PARTIAL_PLACEHOLDER_RE = /\$(?:\$(?:[A-Z0-9_]+(?::[ULCM]?)?\$?)?)?$/;
+
 export function resumePlaceholderScanAfterRejectedCandidate(match: RegExpExecArray): void {
 	// RegExp#exec does not find overlapping matches. Restart at the rejected
 	// candidate's closing delimiter, which can open an immediately adjacent placeholder.

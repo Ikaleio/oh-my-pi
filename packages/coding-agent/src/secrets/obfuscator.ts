@@ -9,6 +9,8 @@ import {
 	labelCollidesWithAnySecret,
 	lookupFriendlyPlaceholderAlias,
 	MIN_OBFUSCATE_SECRET_LEN,
+	OVERLAPPING_PLACEHOLDER_RE,
+	PARTIAL_PLACEHOLDER_RE,
 	PLACEHOLDER_RE,
 	placeholderWithoutFriendlyName,
 	type ReplaceRegexScan,
@@ -760,6 +762,45 @@ export class SecretObfuscator {
 			if (matchKey(this.#regexMatches(text.slice(0, end)), end) === matchKey(fullMatches, end)) return end;
 			end = Math.min(text.length, end * 2);
 		}
+	}
+
+	/**
+	 * How much of `text`, the part of a growing text not shown yet, can be
+	 * redacted and shown before the rest arrives: the cut severs no secret or
+	 * placeholder, complete or still arriving. `text` starts at the previous cut.
+	 * 0 with any regex entry, whose matches have no length bound and can depend
+	 * on text that has not arrived.
+	 */
+	streamablePrefixEnd(text: string): number {
+		if (!this.obfuscates()) return text.length;
+		if (this.#regexEntries.length > 0) return 0;
+		const partial = text.search(PARTIAL_PLACEHOLDER_RE);
+		let end = partial === -1 ? text.length : partial;
+		const spans: [number, number][] = [];
+		for (const match of text.matchAll(OVERLAPPING_PLACEHOLDER_RE)) {
+			spans.push([match.index, match.index + match[1].length]);
+		}
+		for (const literal of this.#configuredLiterals) {
+			for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at + 1)) {
+				spans.push([at, at + literal.length]);
+			}
+			for (let length = Math.min(literal.length - 1, text.length); length > 0; length--) {
+				if (!text.endsWith(literal.slice(0, length))) continue;
+				end = Math.min(end, text.length - length);
+				break;
+			}
+		}
+		// Holding the start of one secret must not release the start of another it overlaps.
+		for (let moved = true; moved;) {
+			moved = false;
+			for (const [start, spanEnd] of spans) {
+				if (start < end && end < spanEnd) {
+					end = start;
+					moved = true;
+				}
+			}
+		}
+		return end;
 	}
 
 	/** Every non-empty regex-entry match in `text`, in entry order. */

@@ -19,6 +19,11 @@
 ### Changed
 
 - A task spawn's `effort: "hi"` now picks `xhigh` on models that support it instead of their top level (often `max`); models without `xhigh` still get their highest level, and `max` stays reachable through an explicit `:max`
+
+### Fixed
+
+- Thinking and replies stream live again while Hide Secrets is `auto`, instead of each block appearing only once it finished
+
 ## [19.4.2] - 2026-12-03
 
 ### Breaking Changes
