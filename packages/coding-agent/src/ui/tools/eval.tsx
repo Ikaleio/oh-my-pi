@@ -372,10 +372,26 @@ function resultView(result: ToolResult<EvalToolDetails>, state: ToolViewState, a
 	};
 	const cellResults = details?.cells;
 	if (cellResults && cellResults.length > 0) {
-		const languages = cellResults.map(cell => cell.language ?? details?.language ?? "python");
+		const languages = cellResults.map(cell => cellLanguage(cell.language ?? details?.language));
 		const states = cellResults.map(cell => cellState(cell.status, cancelled));
 		const factsIndex = states.findLastIndex(value => value !== undefined);
 		let earlierMs = 0;
+		const cells: EvalTermCell[] = cellResults.map((cell, i) => {
+			const events = cell.statusEvents ?? [];
+			const agents = events.filter(event => event.op === "agent");
+			return {
+				language: languages[i]!,
+				code: formatEvalCodeForDisplay(cell.code ?? "", languages[i]!),
+				...(cell.title !== undefined ? { title: cell.title } : {}),
+				status: cell.status,
+				...(cell.durationMs !== undefined ? { durationMs: cell.durationMs } : {}),
+				output: cell.output,
+				...(cell.views ? { views: cell.views } : {}),
+				events: agents.length > 0 ? events.filter(event => event.op !== "agent") : events,
+				...(cell.statusEventsElided ? { elided: cell.statusEventsElided } : {}),
+				agents,
+			};
+		});
 		const boxes = cellResults.map((cell, i) => {
 			const language = languages[i]!;
 			const cellStateValue = states[i];
@@ -390,7 +406,7 @@ function resultView(result: ToolResult<EvalToolDetails>, state: ToolViewState, a
 				<CellBox
 					cell={{
 						language,
-						code: formatEvalCodeForDisplay(cell.code, language),
+						code: cells[i]!.code,
 						...(cell.title !== undefined ? { title: cell.title } : {}),
 						outputs: outputNodes(cell.output, cell.views, previewLines),
 						status: <StatusSection log={cell} expanded={expanded} />,
@@ -409,22 +425,6 @@ function resultView(result: ToolResult<EvalToolDetails>, state: ToolViewState, a
 					total={cellResults.length}
 				/>
 			);
-		});
-		const cells: EvalTermCell[] = cellResults.map((cell, i) => {
-			const events = cell.statusEvents ?? [];
-			const agents = events.filter(event => event.op === "agent");
-			return {
-				language: languages[i]!,
-				code: formatEvalCodeForDisplay(cell.code, languages[i]!),
-				...(cell.title !== undefined ? { title: cell.title } : {}),
-				status: cell.status,
-				...(cell.durationMs !== undefined ? { durationMs: cell.durationMs } : {}),
-				output: cell.output,
-				...(cell.views ? { views: cell.views } : {}),
-				events: agents.length > 0 ? events.filter(event => event.op !== "agent") : events,
-				...(cell.statusEventsElided ? { elided: cell.statusEventsElided } : {}),
-				agents,
-			};
 		});
 		return {
 			head: evalHead(cellResults[0]!.title, languages, cellResults.length, details),

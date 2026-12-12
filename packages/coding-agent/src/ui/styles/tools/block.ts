@@ -23,7 +23,7 @@ import { coveredCells, hasGraphics } from "@oh-my-pi/pi-tui/driver/output/ansi";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import { formatDuration, logger, sanitizeText } from "@oh-my-pi/pi-utils";
 import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
 import { imageLabel, paintImage } from "@oh-my-pi/pi-tui/term/painters/image";
 import { terminalPaddingX } from "../terminal-padding";
@@ -212,8 +212,26 @@ function paintCompact(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
+// Retry on the next frame, but don't log every animation tick of a broken card.
+const reportedPaintErrors = new WeakSet<UiNode>();
+
 function paintToolBlock(node: UiNode, cx: PaintContext): Block {
-	const props = toolProps(node);
+	let props: ToolProps | undefined;
+	try {
+		props = toolProps(node);
+		return paintToolRows(node, cx, props);
+	} catch (error) {
+		if (!reportedPaintErrors.has(node)) {
+			reportedPaintErrors.add(node);
+			logger.warn("Tool card failed to paint", { tool: props?.name, error: String(error) });
+		}
+		if (cx.height === 0) return EMPTY_BLOCK;
+		const label = props ? `${sanitizeText(oneLine(props.name))} (${props.status})` : "Tool";
+		return { rows: [truncate(`${label} — display unavailable`, cx.width)] };
+	}
+}
+
+function paintToolRows(node: UiNode, cx: PaintContext, props: ToolProps): Block {
 	if (props.term?.compact) return paintCompact(node, cx);
 	if (cx.height !== undefined) return paintAllocated(node, cx, cx.height);
 	const block = paintLook(node, cx);

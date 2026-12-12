@@ -39,7 +39,7 @@ import {
 } from "@oh-my-pi/pi-wire";
 import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
 import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import type { SecretObfuscator } from "../../secrets/obfuscator";
 import { type AgentActivityStatus, toolCallSummary } from "../../modes/view-model/overlays/agent-activity";
 import { readImageHeaderDimensions } from "../../utils/image-resize";
@@ -186,6 +186,7 @@ export class ToolCall {
 	readonly #now: () => number;
 	readonly #args: Signal<unknown>;
 	readonly #displayArgs: Accessor<unknown>;
+	#reportedPresenterError = false;
 	readonly #obfuscator: ToolCallOptions["obfuscator"];
 	readonly #argsComplete = signal(false);
 	readonly #startedAt = signal<number | undefined>(undefined);
@@ -273,17 +274,32 @@ export class ToolCall {
 			const result = this.#result();
 			// A call skipped to service steering input never ran: the generic card says so.
 			const presenter = result && !this.#partial() && isInterruptSkip(result) ? defaultPresenter : this.presenter;
-			const call = presenter.call?.(args, state);
-			let view = call;
-			if (result) {
-				// The generic card names hidden images in its output; presenters get the result as it is.
-				const shown = this.#showImages() || presenter !== defaultPresenter ? result : withImagesAsText(result);
-				const outcome = presenter.result?.(shown, state, args);
-				view = presenter.merge ? (outcome ?? call) : combineViews(call, outcome);
+			try {
+				const call = presenter.call?.(args, state);
+				let view = call;
+				if (result) {
+					// The generic card names hidden images in its output; presenters get the result as it is.
+					const shown = this.#showImages() || presenter !== defaultPresenter ? result : withImagesAsText(result);
+					const outcome = presenter.result?.(shown, state, args);
+					view = presenter.merge ? (outcome ?? call) : combineViews(call, outcome);
+				}
+				// A presenter's frameless default applies to views that do not say.
+				return view && view.inline === undefined && presenter.inline ? { ...view, inline: true } : view;
+			} catch (error) {
+				this.#reportPresenterError(error);
+				if (result && presenter !== defaultPresenter) {
+					const shown = this.#showImages() ? result : withImagesAsText(result);
+					return defaultPresenter.result?.(shown, state, undefined);
+				}
+				return { term: { look: "default" } };
 			}
-			// A presenter's frameless default applies to views that do not say.
-			return view && view.inline === undefined && presenter.inline ? { ...view, inline: true } : view;
 		});
+	}
+
+	#reportPresenterError(error: unknown): void {
+		if (this.#reportedPresenterError) return;
+		this.#reportedPresenterError = true;
+		logger.warn("Tool presenter failed; using generic card", { tool: this.name, error: String(error) });
 	}
 
 	/** The args as they are now. */
@@ -499,8 +515,12 @@ export class ToolCall {
 	readonly activity = (): ToolActivity => {
 		const running = !this.#sealed() && (this.#result() === undefined || this.#partial());
 		const args = this.#displayArgs();
-		const summary = this.presenter.activity?.(args, this.state());
-		if (summary) return summary.detail || !running ? summary : { ...summary, detail: "running" };
+		try {
+			const summary = this.presenter.activity?.(args, this.state());
+			if (summary) return summary.detail || !running ? summary : { ...summary, detail: "running" };
+		} catch (error) {
+			this.#reportPresenterError(error);
+		}
 		if (args !== null && typeof args === "object") {
 			for (const key of ["command", "path", "input"] as const) {
 				const value = (args as Record<string, unknown>)[key];

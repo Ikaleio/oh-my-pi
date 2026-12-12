@@ -101,8 +101,11 @@ export function toneColor(tone: TspTone): string {
 			return "warning";
 		case "user":
 			return "customMessageLabel";
-		default:
+		case "success":
+		case "error":
 			return tone;
+		default:
+			return "muted";
 	}
 }
 

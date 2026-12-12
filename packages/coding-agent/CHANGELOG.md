@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- Live eval and wait cards keep their language and status with Hide Secrets enabled, and a broken tool card no longer ends the session
 - Thinking and replies stream live again while Hide Secrets is `auto`, instead of each block appearing only once it finished
 
 ## [19.4.2] - 2026-12-03

@@ -443,6 +443,25 @@ export function obfuscateToolUpdate<T, TInput>(
 	return mapToolResult(obfuscator, result, state !== "completed" && state !== "failed" && state !== "cancelled");
 }
 
+// These fields arrive whole, even on a live update. Redact them normally:
+// holding back a possible secret prefix would turn "js" into "j" and "success"
+// into "succes". Unknown fields and growing output still withhold their tails.
+const completeToolFields = new Map<string | undefined, readonly string[]>([
+	[undefined, ["language", "languages", "op", "kind", "type", "state", "status"]],
+	["async", ["jobId", "state", "type"]],
+	["cells", ["language", "status", "title", "code"]],
+	["statusEvents", ["op", "status"]],
+	["view", ["kind"]],
+	["jobs", ["id", "type", "status", "label", "intent", "agentUrlId"]],
+	["cancelled", ["id", "status"]],
+	["widget", ["state", "title"]],
+	["headline", ["label"]],
+	["blocks", ["kind", "tone", "label"]],
+	["items", ["tone", "label"]],
+	["marks", ["tone", "label"]],
+	["trend", ["tone"]],
+]);
+
 function mapToolResult<T, TInput>(
 	obfuscator: SecretObfuscator,
 	result: AgentToolResult<T, TInput>,
@@ -465,10 +484,9 @@ function mapToolResult<T, TInput>(
 		const project = live
 			? (text: string) => obfuscator.obfuscateToolSnapshotText(text, sharedRegexSecretValues)
 			: redact;
-		// IDs and state are complete scalar metadata, not growing output text.
 		const projectDetails = live
 			? (text: string, key?: string, parent?: string) =>
-					key === "terminalId" || (parent === "async" && (key === "jobId" || key === "state" || key === "type"))
+					key === "terminalId" || (key !== undefined && completeToolFields.get(parent)?.includes(key))
 						? redact(text)
 						: project(text)
 			: redact;
