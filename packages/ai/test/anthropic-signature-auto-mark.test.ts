@@ -14,7 +14,8 @@ import {
 /**
  * Regression for #4297 — the anthropic-messages transport auto-heals the first
  * `400 Invalid signature in thinking block` from an unmarked custom signing
- * proxy: demote unsigned thinking, retry once, and pin (baseUrl, modelId) as
+ * proxy: stop replaying unsigned thinking natively (Claude gets none of it as
+ * text either), retry once, and pin (baseUrl, modelId) as
  * signing in the session state so later turns skip the round-trip.
  */
 const model = testModel("anthropic-messages", "cf-anthropic", "cf-anthropic/claude-opus-4-8", {
@@ -71,7 +72,7 @@ describe("#4297 anthropic-messages runtime signing auto-mark", () => {
 	it.each([
 		["Anthropic signature", signatureRejection],
 		["Bedrock missing-signature", bedrockRejection],
-	])("demotes unsigned thinking, retries, and pins the session on the %s 400", async (_, rejection) => {
+	])("drops unsigned thinking, retries, and pins the session on the %s 400", async (_, rejection) => {
 		const providerSessionState = new Map<string, ProviderSessionState>();
 		const payloads = stubAnthropicCreate(attempt => (attempt === 1 ? rejection() : textEvents("Bonjour.")));
 
@@ -89,12 +90,12 @@ describe("#4297 anthropic-messages runtime signing auto-mark", () => {
 		});
 		const retryBlocks = firstAssistantBlocks(payloads[1]);
 		expect(ofType(retryBlocks, "thinking")).toBeUndefined();
-		expect(ofType(retryBlocks, "text")?.text).toContain(REASONING);
+		expect(JSON.stringify(retryBlocks)).not.toContain(REASONING);
 		expect(providerSessionState.get(stateKey(model))).toMatchObject({ replayUnsignedThinkingDisabled: true });
 		expect(result.disabledFeatures).toContain("unsigned-thinking-replay");
 	});
 
-	it("pre-demotes unsigned thinking on subsequent turns once the session is pinned", async () => {
+	it("leaves unsigned thinking out on subsequent turns once the session is pinned", async () => {
 		const payloads = stubAnthropicCreate(() => textEvents("Bonjour."));
 		const providerSessionState = new Map<string, ProviderSessionState>([
 			[
@@ -117,7 +118,7 @@ describe("#4297 anthropic-messages runtime signing auto-mark", () => {
 		expect(payloads).toHaveLength(1);
 		const blocks = firstAssistantBlocks(payloads[0]);
 		expect(ofType(blocks, "thinking")).toBeUndefined();
-		expect(ofType(blocks, "text")?.text).toContain(REASONING);
+		expect(JSON.stringify(blocks)).not.toContain(REASONING);
 		expect(result.disabledFeatures).toContain("unsigned-thinking-replay");
 	});
 

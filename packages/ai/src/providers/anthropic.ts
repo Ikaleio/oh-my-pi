@@ -4257,6 +4257,7 @@ function encodeAnthropicMessages(
 	opts?: AnthropicConversionOptions,
 ): { messages: AnthropicMessageParam[]; demotedReasoningBlocks: number } {
 	let demotedReasoningBlocks = 0;
+	const dropsReasoningText = resolveCatalogPolicy(model).classifierCotExtraction === true;
 	// Params emitted from agent-owned `developer` messages; those whose placement
 	// satisfies Anthropic's rules are upgraded to `system` after the main pass.
 	const developerParams: Array<{ index: number; payload?: AnthropicMessagePayload }> = [];
@@ -4435,10 +4436,11 @@ function encodeAnthropicMessages(
 						continue;
 					}
 					if (block.thinking.trim().length === 0) continue;
-					// Unsigned beside signed thinking is the turn's own reasoning: always text.
+					// Unsigned beside signed thinking is the turn's own reasoning: always text,
+					// except to a classifier that refuses reasoning replayed as text.
 					if (!hasSignedThinking && model.compat.replayUnsignedThinking) {
 						blocks.push({ type: "thinking", thinking: block.thinking.toWellFormed(), signature: "" });
-					} else if (hasSignedThinking || !opts?.omitDemotedReasoning) {
+					} else if (!dropsReasoningText && (hasSignedThinking || !opts?.omitDemotedReasoning)) {
 						if (!hasSignedThinking) demotedReasoningBlocks++;
 						blocks.push({ type: "text", text: renderDemotedThinking(model.id, block.thinking) });
 					}

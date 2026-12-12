@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
 import { carriesReasoning } from "@oh-my-pi/pi-catalog/compat/reasoning-carry";
 import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { preferredDialect } from "@oh-my-pi/pi-catalog/identity";
 import type { CatalogPolicyInputs, ResolvedOpenAICompat } from "@oh-my-pi/pi-catalog/types";
 import { renderDemotedThinking } from "../dialect/demotion";
 import { ThinkingInbandScanner } from "../dialect/thinking";
@@ -745,50 +744,37 @@ function demotedThinkingBlock(model: Model, thinking: string): TextContent & Dem
 }
 
 /**
- * Split reasoning another model wrote into its visible text (`<think>…</think>`
- * or another idiom {@link ThinkingInbandScanner} heals) into demoted-thinking
- * blocks. Official OpenAI / Codex streams skip live healing, so such spans are
- * stored as plain text. Replayed to an Anthropic-dialect target unsplit, they
- * reach Claude's `reasoning_extraction` classifier and survive the
- * `omitDemotedReasoning` retry; marked as demoted, they are counted and omitted
- * like any other foreign reasoning.
+ * The visible text left once the reasoning another model wrote into it
+ * (`<think>…</think>` or another idiom {@link ThinkingInbandScanner} heals) is
+ * cut. Official OpenAI / Codex streams skip live healing, so such spans are
+ * stored as plain text and would reach Claude's `reasoning_extraction`
+ * classifier like any other replayed reasoning.
  *
- * Only the leading run of reasoning spans is split, and only when it closes:
+ * Only the leading run of reasoning spans is cut, and only when it closes:
  * a block that opens with prose, leaves a tag span open, or opens another span
  * after its visible answer began stays as written (`undefined`). An unclosed
  * ` ```thinking ` fence runs to the end of the block, as the live healer reads it.
  */
-function splitInbandThinking(text: string, model: Model): (TextContent & DemotedThinkingCarrier)[] | undefined {
+function stripInbandThinking(text: string): string | undefined {
 	if (!LEADING_REASONING_OPENER.test(text)) return undefined;
 	const scanner = new ThinkingInbandScanner();
-	const blocks: (TextContent & DemotedThinkingCarrier)[] = [];
 	let visible = "";
 	let open = false;
-	let split = false;
-	let visibleSeen = false;
-	const pushVisible = (): void => {
-		if (visible.trim().length > 0) blocks.push({ type: "text", text: visible });
-		visible = "";
-	};
+	let stripped = false;
 	for (const event of [...scanner.feed(text), ...scanner.flush()]) {
 		if (event.type === "text") {
-			visibleSeen ||= event.text.trim().length > 0;
 			visible += event.text;
 		} else if (event.type === "thinkingStart") {
 			// Only the leading run of spans is reasoning; a span after visible text is quoted prose.
-			if (visibleSeen) return undefined;
+			if (visible.trim()) return undefined;
 			open = true;
 		} else if (event.type === "thinkingEnd") {
 			open = false;
-			split = true;
-			pushVisible();
-			if (event.thinking.trim().length === 0) continue;
-			blocks.push(demotedThinkingBlock(model, event.thinking));
+			stripped = true;
+			visible = "";
 		}
 	}
-	if (!split || open) return undefined;
-	pushVisible();
-	return blocks;
+	return stripped && !open ? visible.trimStart() : undefined;
 }
 
 function fallbackAnthropicToolCallId(originalId: string): string {
@@ -1090,10 +1076,10 @@ export function transformMessages<TApi extends Api>(
 		}
 	}
 	const targetHasReasoningSlot = targetReplaysPlaintextReasoning(model, targetCompat);
-	// Claude reads another model's reasoning only as demoted text, which the
-	// `omitDemotedReasoning` retry can leave out; reasoning the other model wrote
-	// into its visible text must be marked the same way.
-	const splitsInbandThinking = preferredDialect(model.id) === "anthropic";
+	// Claude's input classifier refuses reasoning replayed as text
+	// (`reasoning_extraction`), so such a target gets none of another model's
+	// reasoning: neither its thinking blocks nor reasoning it wrote into its text.
+	const dropsForeignReasoning = resolveCatalogPolicy(model).classifierCotExtraction === true;
 	// Origin-scope sets, accumulated by the normalization map itself (below) so
 	// the scope needs no second transcript walk. Only read via `.has`, so
 	// iteration order is inert.
@@ -1358,6 +1344,7 @@ export function transformMessages<TApi extends Api>(
 					if (carriesSameModelReasoning && sanitized.summary === false) {
 						return { type: "thinking" as const, thinking: sanitized.thinking, [kCarriedReasoning]: true };
 					}
+					if (dropsForeignReasoning) return [];
 					// Other cross-API targets (openai-responses encrypted blobs, google
 					// thought parts, anthropic-target from a non-Anthropic source, or any
 					// reasoning-disabled target) can't replay an unsigned thinking block:
@@ -1440,9 +1427,9 @@ export function transformMessages<TApi extends Api>(
 					// turns into runaway whitespace loops.
 					const text = trimTrailingWhitespace(block.text);
 					if (isSameModel) return text === block.text ? block : { ...block, text };
-					if (splitsInbandThinking) {
-						const split = splitInbandThinking(text, model);
-						if (split) return split;
+					if (dropsForeignReasoning) {
+						const visible = stripInbandThinking(text);
+						if (visible !== undefined) return visible.trim() ? { type: "text" as const, text: visible } : [];
 					}
 					return {
 						type: "text" as const,

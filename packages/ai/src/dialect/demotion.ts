@@ -13,10 +13,10 @@ import { getDialectDefinition } from "./factory";
  * reasoning inside `<thinking>` / `antml:thinking` tags — it reads the
  * wrapped chain-of-thought as an attempt to duplicate model outputs and
  * refuses (Fable) or leaks it as visible reasoning (Opus / Sonnet / Haiku /
- * Mythos). Every Anthropic-dialect Claude model therefore receives prior
- * reasoning as bare assistant prose: no tag, no wrapper, no trailing newline.
- * Heat is cumulative (block count and early-conversation position also raise
- * it), so this lowers per-block signal but does not license unbounded replay.
+ * Mythos), and even bare prose gets refused. Targets the catalog marks
+ * `classifier-cot-extraction` therefore get no demoted reasoning at all; any
+ * that still reaches an Anthropic-dialect model goes as bare assistant prose:
+ * no tag, no wrapper, no trailing newline.
  *
  * Harmony and Gemma are the other exceptions: their `renderThinking` emits
  * chat-template control tokens (`<|channel|>analysis`, `<|channel>thought`)

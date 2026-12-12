@@ -963,33 +963,21 @@ describe("anthropic stream envelope handling", () => {
 			return JSON.stringify(calls[0]?.params);
 		};
 
-		it("reports the other models' reasoning a refused request replayed as text", async () => {
+		it("sends Claude no reasoning as text and keeps signed thinking native", async () => {
 			const { client, calls } = refusingClient();
 			const result = await streamAnthropic(model, reasoningContext, { client }).result();
 
 			const sent = sentBody(calls);
 			for (const reasoning of ["gemini private plan", "kimi private plan", "opus unsigned note"]) {
-				expect(sent).toContain(reasoning);
+				expect(sent).not.toContain(reasoning);
 			}
-			expect(result.errorMessage).toBe("Refusal (reasoning_extraction)");
-			expect(result.demotedReasoningBlocks).toBe(2);
-		});
-
-		it("leaves other models' reasoning out under omitDemotedReasoning and keeps a turn's own", async () => {
-			const { client, calls } = refusingClient();
-			const result = await streamAnthropic(model, reasoningContext, { client, omitDemotedReasoning: true }).result();
-
-			const sent = sentBody(calls);
-			expect(sent).not.toContain("gemini private plan");
-			expect(sent).not.toContain("kimi private plan");
-			for (const kept of ["Gemini answer", "Kimi answer", "opus signed plan", "opus unsigned note"]) {
+			for (const kept of ["Gemini answer", "Kimi answer", "opus signed plan"]) {
 				expect(sent).toContain(kept);
 			}
-			expect(result.stopReason).toBe("error");
 			expect(result.demotedReasoningBlocks).toBeUndefined();
 		});
 
-		it("counts and omits reasoning a Codex model wrote as <think> text", async () => {
+		it("cuts reasoning a Codex model wrote as <think> text", async () => {
 			// Official Codex streams are not healed, so a GPT turn that wrote its reasoning
 			// inline is stored as one text block.
 			const thinkTextContext: Context = {
@@ -1002,20 +990,13 @@ describe("anthropic stream envelope handling", () => {
 				],
 			};
 
-			const sent = refusingClient();
-			const refused = await streamAnthropic(model, thinkTextContext, { client: sent.client }).result();
-			expect(sentBody(sent.calls)).toContain("codex inline plan");
-			expect(refused.demotedReasoningBlocks).toBe(1);
-
-			const omitted = refusingClient();
-			await streamAnthropic(model, thinkTextContext, {
-				client: omitted.client,
-				omitDemotedReasoning: true,
-			}).result();
-			const body = sentBody(omitted.calls);
+			const { client, calls } = refusingClient();
+			const result = await streamAnthropic(model, thinkTextContext, { client }).result();
+			const body = sentBody(calls);
 			expect(body).not.toContain("codex inline plan");
 			expect(body).not.toContain("<think>");
-			expect(body).toContain("Codex answer");
+			expect(body).toContain('"text":"Codex answer"');
+			expect(result.demotedReasoningBlocks).toBeUndefined();
 		});
 
 		const thinkTextTurn = (text: string): Context => ({
@@ -1049,27 +1030,6 @@ describe("anthropic stream envelope handling", () => {
 			}).result();
 			expect(sentBody(calls)).toContain(JSON.stringify(text).slice(1, -1));
 			expect(result.demotedReasoningBlocks).toBeUndefined();
-		});
-
-		it("keeps the refused request's demoted reasoning count through a fallback-credit redemption", async () => {
-			const refusing = refusingClient({
-				category: "cyber",
-				explanation: null,
-				fallback_credit_token: "fct_carried",
-			});
-			const refused = await streamAnthropic(model, reasoningContext, { client: refusing.client }).result();
-			expect(refused.fallbackCreditHandle?.demotedReasoningBlocks).toBe(2);
-
-			// The fallback model replays the frozen body, which carries the same reasoning.
-			const redeeming = refusingClient();
-			const redeemed = await streamAnthropic(fallbackModel, reasoningContext, {
-				client: redeeming.client,
-				fallbackCreditRedemption: refused.fallbackCreditHandle,
-			}).result();
-
-			expect(sentBody(redeeming.calls)).toContain("fct_carried");
-			expect(redeemed.errorMessage).toBe("Refusal (reasoning_extraction)");
-			expect(redeemed.demotedReasoningBlocks).toBe(2);
 		});
 	});
 
