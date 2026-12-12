@@ -121,15 +121,14 @@ describe("provider secret stream", () => {
 		const masked = obfuscator.obfuscate(LITERAL);
 		const args = { options: [masked], keep: "visible" };
 		const deltas = events.filter(event => event.type === "toolcall_delta");
-		expect(deltas.map(event => JSON.parse(event.delta))).toEqual([args]);
-		expect(events).toMatchObject([
-			{ type: "start" },
-			{ type: "toolcall_start", partial: { content: [{ arguments: {} }] } },
-			{ type: "toolcall_delta", partial: { content: [{ arguments: args }] } },
+		expect(deltas.map(event => event.delta).join("")).toBe(JSON.stringify(args));
+		expect(deltas[0].delta).toBe('{"options":["');
+		expect(deltas.at(-1)?.partial.content[0]).toMatchObject({ arguments: args });
+		expect(events.slice(-2)).toMatchObject([
 			{ type: "toolcall_end", toolCall: { arguments: args, rawBlock: undefined } },
 			{ type: "done", message: { content: [{ arguments: args }] } },
 		]);
-		expect(getStreamingPartialJson(deltas[0].partial.content[0] as ToolCall)).toBe(JSON.stringify(args));
+		expect(getStreamingPartialJson(deltas.at(-1)!.partial.content[0] as ToolCall)).toBe(JSON.stringify(args));
 		const result = await stream.result();
 		const resultCall = result.content[0] as ToolCall;
 		expect(result.providerPayload).toBeUndefined();

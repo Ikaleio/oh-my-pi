@@ -99,6 +99,12 @@ import { estimateContextToolSchemaTokens } from "./context-usage";
 import type { PlanModeState } from "../plan-mode/state";
 import advisorBoundaryGuidance from "../prompts/advisor/boundary-guidance.md" with { type: "text" };
 import advisorSystemPrompt from "../prompts/advisor/system.md" with { type: "text" };
+import {
+	obfuscateToolArguments,
+	obfuscateToolResult,
+	wrapSecretToolStreamUpdate,
+	wrapSecretToolUpdate,
+} from "../secrets/message-transform";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import type { ImageDescriptions } from "../utils/image-vision-fallback";
 import {
@@ -1558,6 +1564,7 @@ export class SessionAdvisors {
 				}
 				return baseAdvisorStreamFn(requestModel, context, options);
 			};
+			const getObfuscator = () => this.#host.obfuscator();
 			const advisorAgent = new Agent({
 				initialState: {
 					systemPrompt,
@@ -1572,6 +1579,17 @@ export class SessionAdvisors {
 				cursorExecHandlers: advisorCursorExecHandlers,
 				cwdResolver: () => this.#host.sessionManager.getCwd(),
 				getToolContext: getAdvisorScopedToolContext,
+				transformToolCallArguments: args => {
+					const obfuscator = getObfuscator();
+					return obfuscator?.obfuscates() ? obfuscateToolArguments(obfuscator, args) : args;
+				},
+				transformToolResult: result => {
+					const obfuscator = getObfuscator();
+					return obfuscator?.obfuscates() ? obfuscateToolResult(obfuscator, result) : result;
+				},
+				wrapToolUpdate: wrapSecretToolUpdate.bind(undefined, getObfuscator),
+				wrapToolStreamUpdate: wrapSecretToolStreamUpdate.bind(undefined, getObfuscator),
+				sanitizeToolText: text => getObfuscator()?.obfuscate(text) ?? text,
 				getApiKey: requestModel => this.#host.modelRegistry.resolver(requestModel, advisorProviderSessionId),
 				streamFn: advisorStreamFn,
 				// Maintenance installs compactionSummary messages; the core Agent's

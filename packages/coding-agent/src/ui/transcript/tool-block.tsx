@@ -356,7 +356,8 @@ export class ToolCall {
 
 	/** The edit preview a streaming edit-like call pushes (diffs per file). */
 	updateStreamPreview(preview: unknown): void {
-		this.#streamPreview.set(providerDisplayData(preview, this.#obfuscator?.(), true));
+		const streaming = !isRecord(preview) || preview.streaming !== false;
+		this.#streamPreview.set(providerDisplayData(preview, this.#obfuscator?.(), streaming));
 	}
 
 	/**

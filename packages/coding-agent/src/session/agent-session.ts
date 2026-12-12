@@ -171,7 +171,7 @@ import {
 } from "../config/service-tier";
 import { combine, type SettingsScope } from "../config/registry";
 import { type Settings, withActiveSettings } from "../config/settings";
-import { RawSseDebugBuffer } from "../debug/raw-sse-buffer";
+import { RawSseDebugBuffer, redactRawSseEvent } from "../debug/raw-sse-buffer";
 import { releaseCompletionHandles } from "../eval/completion-bridge";
 import { releaseJudgmentBatches } from "../eval/judgment-batch-bridge";
 import type { EvalPreludeDefinition } from "../eval/preludes";
@@ -2916,15 +2916,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					return this.#maybeRefreshLazyLocalContext(response, model);
 				};
 		const configuredOnSseEvent = config.onSseEvent;
-		this.#onSseEvent = configuredOnSseEvent
-			? (event, model) => {
-					if (this.#obfuscator?.obfuscates()) return;
-					this.rawSseDebugBuffer.recordEvent(event, model);
-					configuredOnSseEvent(event, model);
-				}
-			: (event, model) => {
-					if (!this.#obfuscator?.obfuscates()) this.rawSseDebugBuffer.recordEvent(event, model);
-				};
+		const onSseDiagnosticEvent: NonNullable<SimpleStreamOptions["onSseEvent"]> = (event, model) => {
+			this.rawSseDebugBuffer.recordEvent(event, model);
+			configuredOnSseEvent?.(event, model);
+		};
+		this.#onSseEvent = (event, model) => {
+			// Model objects can also carry request URLs and headers, not just names.
+			if (this.#obfuscator?.obfuscates()) onSseDiagnosticEvent(redactRawSseEvent(event));
+			else onSseDiagnosticEvent(event, model);
+		};
 		this.agent.setProviderResponseInterceptor(this.#onResponse);
 		this.agent.setRawSseEventInterceptor(this.#onSseEvent);
 		this.agent.setOnTurnEnd(async (messages, signal, context) => {
@@ -3189,7 +3189,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			convertToLlm: config.convertToLlm ?? ((messages, model) => convertToLlm(messages, model, this.#obfuscator)),
 			onPayload: this.#onPayload,
 			onResponse: this.#onResponse,
-			onSseEvent: this.#onSseEvent,
+			onSseDiagnosticEvent,
 			obfuscator: () => this.#obfuscator,
 			runToolCallIds: () => this.#runToolCallIds,
 		};

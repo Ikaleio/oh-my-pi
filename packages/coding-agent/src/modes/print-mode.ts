@@ -98,8 +98,6 @@ function stripProviderPayload<T extends AgentMessage>(message: T): T {
 export function printableEvent(sessionEvent: AgentSessionEvent): unknown {
 	const event = toWireEvent(sessionEvent);
 	switch (event.type) {
-		case "tool_stream_update":
-			return { type: event.type, toolCallId: event.toolCallId, toolName: event.toolName };
 		case "message_update": {
 			const streamEvent = event.assistantMessageEvent;
 			if (streamEvent.type === "done" || streamEvent.type === "error") {

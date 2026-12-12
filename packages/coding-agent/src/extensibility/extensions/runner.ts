@@ -915,13 +915,17 @@ export class ExtensionRunner {
 			throw new Error(`invokeTool: delegation depth exceeded 8 (recursive invokeTool for "${name}"?)`);
 		}
 		const toolCallId = `invoke-${name}-${Date.now().toString(36)}-${depth}`;
-		return (await resolved.tool.execute(
+		const context = options?.callerContext ?? resolved.makeContext();
+		const { toolSecrets } = context;
+		const onUpdate = options?.onUpdate;
+		const result = await resolved.tool.execute(
 			toolCallId,
 			params as never,
 			options?.signal,
-			options?.onUpdate as never,
-			options?.callerContext ?? resolved.makeContext(),
-		)) as AgentToolResult<TDetails>;
+			(onUpdate && toolSecrets ? toolSecrets.wrapUpdate(onUpdate) : onUpdate) as never,
+			context,
+		);
+		return (toolSecrets?.transformResult(result, name) ?? result) as AgentToolResult<TDetails>;
 	}
 
 	constructor(

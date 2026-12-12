@@ -1704,6 +1704,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 
 		const toolSecrets = options.context?.toolSecrets;
 		const sanitizeOutput = toolSecrets?.sanitizeText;
+		const onUpdate = options.onUpdate && (toolSecrets?.wrapUpdate(options.onUpdate) ?? options.onUpdate);
 		const observableCommand = sanitizeOutput?.(options.command) ?? options.command;
 		const observableCwd = sanitizeOutput?.(options.commandCwd) ?? options.commandCwd;
 		const label = formatAsyncJobLabel(observableCommand);
@@ -1716,6 +1717,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const outputTap = new TextTap("out", "the command's own stdout+stderr");
 		const notifyTap = sanitizeOutput && options.notify ? new TextTap("notify", "private matcher input") : outputTap;
 		const pipeSources = new PipeTextSources(streams);
+		let latestPreview = "";
 		let latestText = "";
 		// When the command last wrote its own output: the jobs sheet follows whichever source flows.
 		let outputModified: number | undefined;
@@ -1746,8 +1748,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				throw new ToolError("out:// replies reach the user only while the command runs in the foreground.");
 			}
 			replies.push(text);
-			options.onUpdate?.({
-				content: [{ type: "text", text: latestText }],
+			onUpdate?.({
+				content: [{ type: "text", text: latestPreview }],
 				details: withReplies(latestProgressDetails ?? {}),
 			});
 		};
@@ -1772,18 +1774,31 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				// Records the job's progress and shows it on the call's card: plain output
 				// while the call still waits on it, the job frame (`details.async`) once
 				// backgrounded, so the card keeps filling and settles with the job.
-				const report = async (text: string, details: BashProgressDetails): Promise<void> => {
-					text = sanitizeOutput?.(text) ?? text;
-					const safe = toolSecrets?.transformResult({ content: [], details }, "bash");
-					details = (safe?.details ?? details) as BashProgressDetails;
+				const report = async (text: string, details: BashProgressDetails, publishOutput = false): Promise<void> => {
+					const preview = text;
+					const frameDetails = details;
+					if (toolSecrets) {
+						const snapshot = { content: [{ type: "text" as const, text }], details };
+						const safe =
+							details.async?.state === "running"
+								? toolSecrets.transformUpdate(snapshot)
+								: toolSecrets.transformResult(snapshot, "bash");
+						const block = safe.content[0];
+						if (block?.type === "text") text = block.text;
+						details = (safe.details ?? details) as BashProgressDetails;
+						if (publishOutput) outputTap.updateSnapshot(text);
+					}
 					latestText = text;
 					const reported = reportProgress(text, { ...details });
-					// `output` feeds job listings; the card already shows `text`.
-					const { output: _output, ...frame } = details;
-					options.onUpdate?.({
-						content: [{ type: "text", text }],
-						details: withReplies(backgrounded ? frame : (latestProgressDetails ?? {})),
-					});
+					if (onUpdate) {
+						// The callback projects its own frame, including replies. `output`
+						// feeds job listings; the card already shows the text block.
+						const { output: _output, ...frame } = frameDetails;
+						onUpdate({
+							content: [{ type: "text", text: preview }],
+							details: withReplies(backgrounded ? frame : (latestProgressDetails ?? {})),
+						});
+					}
 					await reported;
 				};
 				// `#execute` refused the call when this session has no notify channel.
@@ -1846,8 +1861,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 							context: toolContext,
 							recorder: toolCommandRecorder,
 							onChange: () => {
-								void report(latestText, {
-									output: latestText,
+								void report(latestPreview, {
+									output: latestPreview,
 									async: { state: "running", jobId, type: "bash" },
 								});
 							},
@@ -1860,15 +1875,14 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 							notifier?.poll();
 						},
 						onPreview: text => {
-							if (sanitizeOutput) outputTap.updateSnapshot(text);
-							void report(text, { output: text, async: { state: "running", jobId, type: "bash" } });
+							latestPreview = text;
+							void report(text, { output: text, async: { state: "running", jobId, type: "bash" } }, true);
 						},
 						onTrace: cfgDisplayShellVisualization.get(this.session.settings)
 							? trace => {
-									liveTrace = (toolSecrets?.transformResult({ content: [], details: trace }, "bash").details ??
-										trace) as ShellTrace;
-									void report(latestText, {
-										output: latestText,
+									liveTrace = toolSecrets?.transformUpdate({ content: [], details: trace }).details ?? trace;
+									void report(latestPreview, {
+										output: latestPreview,
 										async: { state: "running", jobId, type: "bash" },
 									});
 								}
@@ -1882,11 +1896,11 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 					}).finally(() => {
 						pids = NO_PIDS;
 						liveTrace = undefined;
-						outputTap.close();
 						if (notifyTap !== outputTap) notifyTap.close();
 						// The result that follows carries the job's last output, matches included.
 						notifier?.stop();
 					});
+					if (sanitizeOutput) outputTap.updateSnapshot(result.output);
 					if (result.artifactError) latestProgressDetails = { meta: { artifactError: result.artifactError } };
 					const wallTimeMs = performance.now() - wallTimeStart;
 					const rawResult = await this.#buildCompletedResult(result, options.timeoutSec, {
@@ -1935,6 +1949,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 						async: { state: runSignal.aborted ? "cancelled" : "failed", jobId, type: "bash" },
 					});
 					throw failure;
+				} finally {
+					outputTap.close();
 				}
 			},
 			{

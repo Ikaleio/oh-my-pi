@@ -8,11 +8,17 @@ import {
 	setStreamingPartialJson,
 } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { parseReasoningDetailsSignature } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { isRecord, tryParseJson } from "@oh-my-pi/pi-utils";
+import {
+	isRecord,
+	parseStreamingJsonThrottled,
+	STREAMING_JSON_PARSE_MIN_GROWTH,
+	tryParseJson,
+} from "@oh-my-pi/pi-utils";
 import { CostCapError } from "../session/cost-gate";
 import { obfuscateMessages, transformAssistantReplayText, transformNativeReplayText } from "./message-transform";
 import type { JsonValue, SecretObfuscator } from "./obfuscator";
 import { mapJsonStrings } from "./placeholder-scan";
+import { JsonToolArgsStream } from "./tool-args-stream";
 import { canonicalizeSecretWireReferences } from "./wire-aliases";
 
 type Block = AssistantMessage["content"][number];
@@ -77,17 +83,23 @@ interface OpenText {
 	held: string;
 }
 
+interface OpenTool extends OpenText {
+	json: JsonToolArgsStream | undefined;
+	args: Record<string, unknown>;
+	parsedLen: number;
+}
+
 /**
  * A raw delta or growing partial can split a literal, a regex match (including
- * lookaround), or a JSON escape. Text and thinking are shown up to the last cut
- * that splits none ({@link SecretObfuscator.streamablePrefixEnd}); tool arguments
- * are held until their block is complete. The end of a block projects one delta
- * with whatever was still held, for consumers that don't read end events.
+ * lookaround), or a JSON escape. Project text and decoded argument values up to
+ * the last safe cut ({@link SecretObfuscator.streamablePrefixEnd}), then flush
+ * any appendable remainder at the block end. Raw provider partials never escape.
  */
 class StreamProjector {
 	readonly #complete = new Map<number, Block>();
 	readonly #pending = new Map<number, DeltaEvent["type"]>();
 	readonly #open = new Map<number, OpenText>();
+	readonly #tools = new Map<number, OpenTool>();
 	#lastIndex = -1;
 
 	constructor(
@@ -101,6 +113,7 @@ class StreamProjector {
 			this.#complete.clear();
 			this.#pending.clear();
 			this.#open.clear();
+			this.#tools.clear();
 			this.#lastIndex = -1;
 			this.out.push({ ...event, partial: this.#partial(event.partial) });
 			return;
@@ -116,9 +129,13 @@ class StreamProjector {
 				if (delta) this.out.push({ ...event, delta, partial: this.#partial(partial) });
 				return;
 			}
-			case "toolcall_delta":
+			case "toolcall_delta": {
+				if (source?.type !== "toolCall" || this.#complete.has(contentIndex)) return;
 				this.#pending.set(contentIndex, event.type);
+				const delta = this.#releaseTool(contentIndex, source, event.delta);
+				if (delta) this.out.push({ ...event, delta, partial: this.#partial(partial) });
 				return;
+			}
 			case "text_start":
 			case "thinking_start":
 			case "toolcall_start":
@@ -146,6 +163,7 @@ class StreamProjector {
 			}
 			case "toolcall_end": {
 				const view = this.#completeBlock(partial, contentIndex, { ...event.toolCall });
+				this.#tools.delete(contentIndex);
 				this.out.push({ ...event, toolCall: view.content[contentIndex] as ToolCall, partial: view });
 				return;
 			}
@@ -160,16 +178,52 @@ class StreamProjector {
 	#release(index: number, delta: string): string {
 		let open = this.#open.get(index);
 		if (open === undefined) this.#open.set(index, (open = { shown: "", held: "" }));
-		open.held += delta;
-		const { held } = open;
-		return this.obfuscator.withOutputRedaction(() => {
-			const end = this.obfuscator.streamablePrefixEnd(held);
-			if (end === 0) return "";
-			const released = maskReplayText(this.obfuscator, held.slice(0, end), this.canonicalize);
-			open.held = held.slice(end);
-			open.shown += released;
-			return released;
+		const { shown, held } = this.obfuscator.withOutputRedaction(() => this.#redactPrefix(open.held + delta, false));
+		open.held = held;
+		open.shown += shown;
+		return shown;
+	}
+
+	#redactPrefix = (text: string, complete: boolean): OpenText => {
+		// String escapes may decode a surrogate pair across deltas. Don't
+		// serialize the high half as a lone surrogate before its low half arrives.
+		const last = text.charCodeAt(text.length - 1);
+		const stable = !complete && last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
+		const end = complete ? text.length : this.obfuscator.streamablePrefixEnd(stable);
+		if (end === 0) return { shown: "", held: text };
+		return { shown: maskReplayText(this.obfuscator, text.slice(0, end), this.canonicalize), held: text.slice(end) };
+	};
+
+	#releaseTool(index: number, call: ToolCall, delta: string): string {
+		let tool = this.#tools.get(index);
+		if (tool === undefined) {
+			tool = {
+				json: call.customWireName === undefined ? new JsonToolArgsStream() : undefined,
+				shown: "",
+				held: "",
+				args: {},
+				parsedLen: 0,
+			};
+			this.#tools.set(index, tool);
+		}
+		const open = tool;
+		const shown = this.obfuscator.withOutputRedaction(() => {
+			if (open.json) return open.json.push(delta, this.#redactPrefix);
+			const prefix = this.#redactPrefix(open.held + delta, false);
+			open.held = prefix.held;
+			return prefix.shown;
 		});
+		if (!shown) return "";
+		open.shown += shown;
+		if (open.json) {
+			const lastParsedLen = open.shown.length < STREAMING_JSON_PARSE_MIN_GROWTH ? 0 : open.parsedLen;
+			const parsed = parseStreamingJsonThrottled(open.shown, lastParsedLen);
+			if (parsed) {
+				open.args = parsed.value;
+				open.parsedLen = parsed.parsedLen;
+			}
+		} else open.args = { input: open.shown };
+		return shown;
 	}
 
 	#partial(message: AssistantMessage): AssistantMessage {
@@ -215,9 +269,17 @@ class StreamProjector {
 				this.canonicalize,
 			),
 		);
-		// Open blocks were masked empty: their shown text is already redacted.
+		// Open blocks were masked empty: overlay only the projections, which
+		// are already redacted and must not be scanned again on every delta.
 		const shown = view.content.map((block, index): Block => {
-			const text = this.#complete.has(index) ? undefined : this.#open.get(index)?.shown;
+			if (this.#complete.has(index)) return block;
+			if (block.type === "toolCall") {
+				const tool = this.#tools.get(index);
+				const call = { ...block, arguments: tool?.args ?? block.arguments };
+				setStreamingPartialJson(call, tool?.shown ?? "");
+				return call;
+			}
+			const text = this.#open.get(index)?.shown;
 			if (!text) return block;
 			if (block.type === "text") return { ...block, text };
 			return block.type === "thinking" ? { ...block, thinking: text } : block;
@@ -250,12 +312,16 @@ class StreamProjector {
 			const delta = unshown(block.thinking);
 			if (delta) this.out.push({ type, contentIndex, partial, delta });
 		} else if (type === "toolcall_delta" && block?.type === "toolCall" && complete) {
-			const delta = JSON.stringify(block.arguments);
+			const shown = this.#tools.get(contentIndex)?.shown ?? "";
+			const wire = block.customWireName === undefined ? JSON.stringify(block.arguments) : block.arguments.input;
+			// Providers may replace streamed arguments with an authoritative value.
+			// A delta cannot undo prior bytes; toolcall_end carries that replacement.
+			if (typeof wire !== "string" || !wire.startsWith(shown) || wire.length === shown.length) return;
 			const call = { ...block };
-			setStreamingPartialJson(call, delta);
+			setStreamingPartialJson(call, wire);
 			const content = partial.content.slice();
 			content[contentIndex] = call;
-			this.out.push({ type, contentIndex, delta, partial: { ...partial, content } });
+			this.out.push({ type, contentIndex, delta: wire.slice(shown.length), partial: { ...partial, content } });
 		}
 	}
 

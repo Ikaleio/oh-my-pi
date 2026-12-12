@@ -215,6 +215,13 @@ export interface AgentToolCallingOptions {
 	) => Record<string, unknown>;
 	/** Sanitize partial and final results before they reach hooks, events, telemetry or history. */
 	transformToolResult?: (result: AgentToolResult<unknown>, toolName: string) => AgentToolResult<unknown>;
+	/** Protect a tool's live result snapshots before either the run or detached observers receive them. */
+	wrapToolUpdate?: (
+		emit: AgentToolUpdateCallback<unknown>,
+		normalize: (result: unknown) => AgentToolResult<unknown>,
+	) => AgentToolUpdateCallback<unknown>;
+	/** Protect a tool-owned preview before it reaches any argument-stream observer. */
+	wrapToolStreamUpdate?: (emit: AgentToolArgStreamInit["emit"], toolName: string) => AgentToolArgStreamInit["emit"];
 	/** Sanitize free-form tool context and telemetry exception fields. */
 	sanitizeToolText?: (text: string) => string;
 	/**
@@ -1006,7 +1013,7 @@ export interface AgentToolResult<T = any, _TInput = unknown> {
 	noop?: boolean;
 }
 
-// Callback for streaming tool execution updates
+/** Publish a replacement snapshot of live tool output, not an append-only delta. The returned result is independent. */
 export type AgentToolUpdateCallback<T = any, TInput = unknown> = (partialResult: AgentToolResult<T, TInput>) => void;
 
 /** Options passed to renderResult */

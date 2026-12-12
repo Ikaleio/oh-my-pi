@@ -1,4 +1,9 @@
-import type { AgentToolContext, AgentToolResult, ToolCallContext } from "@oh-my-pi/pi-agent-core";
+import type {
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+	ToolCallContext,
+} from "@oh-my-pi/pi-agent-core";
 import type { CustomToolContext } from "../extensibility/custom-tools/types";
 import type { ExtensionUIContext } from "../extensibility/extensions/types";
 import { trackUserWaits, type UserWaitTracker } from "../extensibility/extensions/user-wait";
@@ -8,6 +13,10 @@ export interface ToolSecretBoundary {
 	prepareArguments(args: Record<string, unknown>, toolName: string): Record<string, unknown>;
 	sanitizeArguments(args: Record<string, unknown>, toolName: string): Record<string, unknown>;
 	transformResult(result: AgentToolResult<unknown>, toolName: string): AgentToolResult<unknown>;
+	transformUpdate<TDetails, TInput>(result: AgentToolResult<TDetails, TInput>): AgentToolResult<TDetails, TInput>;
+	wrapUpdate<TDetails, TInput>(
+		emit: AgentToolUpdateCallback<TDetails, TInput>,
+	): AgentToolUpdateCallback<TDetails, TInput>;
 	sanitizeText(text: string): string;
 }
 

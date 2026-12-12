@@ -6,6 +6,7 @@ import type { AssistantMessage, ImageContent, Message, Model, SimpleStreamOption
 import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import * as snapcompact from "@oh-my-pi/snapcompact";
 import type { Settings } from "../config/settings";
+import { redactRawSseEvent } from "../debug/raw-sse-buffer";
 import { InternalUrlRouter, type LocalProtocolOptions } from "../internal-urls";
 import { obfuscateMessages } from "../secrets/message-transform";
 import type { SecretObfuscator } from "../secrets/obfuscator";
@@ -46,7 +47,8 @@ export interface SessionProviderBoundaryHost {
 	convertToLlm(messages: AgentMessage[], model: Model | undefined): Message[] | Promise<Message[]>;
 	onPayload: SimpleStreamOptions["onPayload"] | undefined;
 	onResponse: SimpleStreamOptions["onResponse"] | undefined;
-	onSseEvent: SimpleStreamOptions["onSseEvent"] | undefined;
+	/** Receives the diagnostic projection, never the raw frame while redaction is active. */
+	onSseDiagnosticEvent: NonNullable<SimpleStreamOptions["onSseEvent"]>;
 	/** Current secret obfuscator; swapped when `secrets.enabled` turns on mid-session. */
 	obfuscator(): SecretObfuscator | undefined;
 	/** Tool calls emitted by assistant turns of the current agent run. */
@@ -236,7 +238,7 @@ export class SessionProviderBoundary {
 		const sessionOnPayload = this.#host.onPayload;
 		const sessionOnResponse = this.#host.onResponse;
 		const sessionMetadata = this.#host.agent.metadataForProvider(provider);
-		const sessionOnSseEvent = this.#host.onSseEvent;
+		const sessionOnSseDiagnosticEvent = this.#host.onSseDiagnosticEvent;
 		const openrouterRoutingPreset =
 			provider === "openrouter" ? cfgProvidersOpenrouterVariant.get(this.#host.settings) : "default";
 		const openrouterVariant =
@@ -290,17 +292,18 @@ export class SessionProviderBoundary {
 			};
 		}
 
-		if (sessionOnSseEvent) {
-			if (!options.onSseEvent) {
-				preparedOptions.onSseEvent = sessionOnSseEvent;
+		const requestOnSseEvent = options.onSseEvent;
+		const protectSse = this.#host.obfuscator()?.obfuscates();
+		preparedOptions.onSseEvent = (event, model) => {
+			if (protectSse || this.#host.obfuscator()?.obfuscates()) {
+				const diagnostic = redactRawSseEvent(event);
+				sessionOnSseDiagnosticEvent(diagnostic);
+				requestOnSseEvent?.(diagnostic);
 			} else {
-				const requestOnSseEvent = options.onSseEvent;
-				preparedOptions.onSseEvent = (event, model) => {
-					sessionOnSseEvent(event, model);
-					requestOnSseEvent(event, model);
-				};
+				sessionOnSseDiagnosticEvent(event, model);
+				requestOnSseEvent?.(event, model);
 			}
-		}
+		};
 
 		return preparedOptions;
 	}

@@ -360,8 +360,11 @@ async function executeTool(
 	// Same rule as synthesizeCursorExecToolCall: optional kwargs must be absent,
 	// not `undefined`, or ArkType validation rejects the call.
 	const toolArgs = omitUndefinedArgs(args);
+	const bridgeContext = createBridgeToolContext(options);
+	const secrets = bridgeContext.context?.toolSecrets;
+	const observableArgs = secrets?.sanitizeArguments(toolArgs, toolName) ?? toolArgs;
 
-	options.emitEvent?.({ type: "tool_execution_start", toolCallId, toolName, args: toolArgs });
+	options.emitEvent?.({ type: "tool_execution_start", toolCallId, toolName, args: observableArgs });
 
 	const onUpdate: AgentToolUpdateCallback<unknown> | undefined = options.emitEvent
 		? partialResult => {
@@ -373,13 +376,12 @@ async function executeTool(
 					type: "tool_execution_update",
 					toolCallId,
 					toolName,
-					args: toolArgs,
-					partialResult: sanitizedResult,
+					args: observableArgs,
+					partialResult: secrets?.transformUpdate(sanitizedResult) ?? sanitizedResult,
 				});
 			}
 		: undefined;
 
-	const bridgeContext = createBridgeToolContext(options);
 	const outcome = runBridgedTool(tool, toolCallId, toolName, toolArgs, onUpdate, bridgeContext.context);
 	const { result, isError } = outcome instanceof Promise ? await outcome : outcome;
 
@@ -387,9 +389,16 @@ async function executeTool(
 		content: sanitizedContent(result.content),
 		details: result.details,
 	};
-	options.emitEvent?.({ type: "tool_execution_end", toolCallId, toolName, result: sanitizedFinalResult, isError });
+	const finalView = secrets?.transformResult(sanitizedFinalResult, toolName);
+	options.emitEvent?.({
+		type: "tool_execution_end",
+		toolCallId,
+		toolName,
+		result: finalView ?? sanitizedFinalResult,
+		isError,
+	});
 
-	return bridgeContext.attach(createToolResultMessage(toolCallId, toolName, result, isError));
+	return bridgeContext.attach(createToolResultMessage(toolCallId, toolName, finalView ?? result, isError));
 }
 
 /** Tool result content as `executeTool` emits it: text passed through `sanitizeText`. */
@@ -834,34 +843,36 @@ export class CursorExecHandlers implements ICursorExecHandlers {
 			cwd: args.workingDirectory || undefined,
 			timeout: timeoutSeconds,
 		});
+		const bridgeContext = createBridgeToolContext(this.options);
+		const secrets = bridgeContext.context?.toolSecrets;
+		const observableArgs = secrets?.sanitizeArguments(toolArgs, toolName) ?? toolArgs;
 
-		this.options.emitEvent?.({ type: "tool_execution_start", toolCallId, toolName, args: toolArgs });
+		this.options.emitEvent?.({ type: "tool_execution_start", toolCallId, toolName, args: observableArgs });
 
 		let rawText = "";
-		let sanitizedRawText = "";
 		let streamedSanitizedText = "";
 		let canStreamSanitizedDelta = true;
 		const onUpdate: AgentToolUpdateCallback<unknown> = partialResult => {
-			const newRawText = partialResult.content.map(c => (c.type === "text" ? c.text : "")).join("");
-			if (newRawText === rawText) {
-				return;
-			}
-			rawText = newRawText;
-			sanitizedRawText = sanitizeText(newRawText);
-			const sanitizedPartialResult: AgentToolResult<unknown> = {
-				content: [{ type: "text" as const, text: sanitizedRawText }],
+			const next = partialResult.content.map(c => (c.type === "text" ? c.text : "")).join("");
+			if (next === rawText) return;
+			rawText = next;
+			const snapshot: AgentToolResult<unknown> = {
+				content: [{ type: "text", text: sanitizeText(next) }],
 				details: partialResult.details,
 			};
+			const sanitizedPartialResult = secrets?.transformUpdate(snapshot) ?? snapshot;
 			this.options.emitEvent?.({
 				type: "tool_execution_update",
 				toolCallId,
 				toolName,
-				args: toolArgs,
+				args: observableArgs,
 				partialResult: sanitizedPartialResult,
 			});
 			if (!canStreamSanitizedDelta) {
 				return;
 			}
+			const block = sanitizedPartialResult.content[0];
+			const sanitizedRawText = block?.type === "text" ? block.text : "";
 			if (sanitizedRawText.startsWith(streamedSanitizedText)) {
 				const sanitizedDelta = sanitizedRawText.slice(streamedSanitizedText.length);
 				streamedSanitizedText = sanitizedRawText;
@@ -876,22 +887,15 @@ export class CursorExecHandlers implements ICursorExecHandlers {
 			canStreamSanitizedDelta = false;
 		};
 
-		const bridgeContext = createBridgeToolContext(this.options);
 		const outcome = runBridgedTool(tool, toolCallId, toolName, toolArgs, onUpdate, bridgeContext.context);
 		const { result, isError } = outcome instanceof Promise ? await outcome : outcome;
 
-		// onUpdate may not fire for every chunk — flush any remaining output
-		// from the final result that wasn't already streamed.
-		const finalRawText = result.content.map(c => (c.type === "text" ? c.text : "")).join("");
-		if (finalRawText !== rawText) {
-			rawText = finalRawText;
-			sanitizedRawText = sanitizeText(finalRawText);
-		}
-		if (canStreamSanitizedDelta && sanitizedRawText.startsWith(streamedSanitizedText)) {
-			const finalDelta = sanitizedRawText.slice(streamedSanitizedText.length);
-			streamedSanitizedText = sanitizedRawText;
-			if (finalDelta) {
-				callbacks.onStdout(finalDelta);
+		// The final frame also settles a withheld suffix when no new bytes arrived.
+		if (canStreamSanitizedDelta) {
+			const text = sanitizeText(result.content.map(c => (c.type === "text" ? c.text : "")).join(""));
+			const finalText = secrets?.sanitizeText(text) ?? text;
+			if (finalText.length > streamedSanitizedText.length && finalText.startsWith(streamedSanitizedText)) {
+				callbacks.onStdout(finalText.slice(streamedSanitizedText.length));
 			}
 		}
 
@@ -899,14 +903,15 @@ export class CursorExecHandlers implements ICursorExecHandlers {
 			content: sanitizedContent(result.content),
 			details: result.details,
 		};
+		const finalView = secrets?.transformResult(sanitizedFinalResult, toolName);
 		this.options.emitEvent?.({
 			type: "tool_execution_end",
 			toolCallId,
 			toolName,
-			result: sanitizedFinalResult,
+			result: finalView ?? sanitizedFinalResult,
 			isError,
 		});
-		return bridgeContext.attach(createToolResultMessage(toolCallId, toolName, result, isError));
+		return bridgeContext.attach(createToolResultMessage(toolCallId, toolName, finalView ?? result, isError));
 	}
 
 	async diagnostics(args: Parameters<NonNullable<ICursorExecHandlers["diagnostics"]>>[0]) {

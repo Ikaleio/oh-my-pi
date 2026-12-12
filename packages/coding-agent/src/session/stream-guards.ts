@@ -8,7 +8,9 @@ import {
 import type { RepeatedToolCallDetection } from "@oh-my-pi/pi-ai/utils/tool-call-loop-guard";
 import { logger, prompt } from "@oh-my-pi/pi-utils";
 import type { Settings } from "../config/settings";
+import { cfgEditStreamingAbort } from "../edit/settings";
 import streamingEditRecoveryTemplate from "../prompts/system/streaming-edit-recovery.md" with { type: "text" };
+import { isFailedEditPreview } from "../secrets/message-transform";
 import type { CustomMessage } from "./messages";
 import type { SessionManager } from "./session-manager";
 import { SettingsToolCallLoopGuard } from "./settings-tool-call-loop-guard";
@@ -17,8 +19,6 @@ import {
 	TOOL_CALL_LOOP_REDIRECT_TYPE,
 	toolCallLoopRedirectDetails,
 } from "./tool-call-loop-redirect";
-
-import { cfgEditStreamingAbort } from "../edit/settings";
 
 /** Abort reason (and aborted-message `errorMessage`) for a failed streamed edit preview. */
 const STREAMING_EDIT_ABORT_REASON = "Streaming edit preview failed";
@@ -31,12 +31,6 @@ const STREAMING_EDIT_RECOVERY_TYPE = "streaming-edit-recovery";
 const STREAMING_EDIT_RECOVERY_LIMIT = 2;
 /** Notice `source` label for streaming-edit guard messages. */
 const STREAMING_EDIT_NOTICE_SOURCE = "streaming-edit";
-// Prefix of the native no-op diagnostic emitted by the Rust edit engine when a
-// preview produces byte-identical content. Kept in sync with
-// crates/edit/src/modes/replace.rs and crates/edit/src/hashline/preview.rs
-// ("No changes would be made to <path>..."). Prefix match (not equality)
-// because the Rust messages append the path and mode-specific suffixes.
-const NO_CHANGES_PREVIEW_PREFIX = "No changes would be made";
 
 /** Capabilities borrowed by the session's streaming and loop guards. */
 export interface StreamGuardsHost {
@@ -104,8 +98,7 @@ export class StreamingEditGuard {
 				typeof file.path === "string" &&
 				"error" in file &&
 				typeof file.error === "string" &&
-				file.error.length > 0 &&
-				!file.error.startsWith(NO_CHANGES_PREVIEW_PREFIX),
+				isFailedEditPreview(file, file.error),
 		);
 		if (failed) this.#abortPatch({ toolCallId: event.toolCallId, filePath: failed.path, error: failed.error });
 	}

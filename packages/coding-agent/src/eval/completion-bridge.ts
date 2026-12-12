@@ -18,7 +18,7 @@ import { type } from "@oh-my-pi/omptype";
 import { instrumentedCompleteSimple, resolveTelemetry } from "@oh-my-pi/pi-agent-core";
 import { type Api, type AssistantMessage, Effort, type Model, type Tool } from "@oh-my-pi/pi-ai";
 import { clampThinkingLevelForModel, getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { RawSseDebugBuffer } from "../debug/raw-sse-buffer";
+import { RawSseDebugBuffer, redactRawSseEvent } from "../debug/raw-sse-buffer";
 import { logger, Snowflake } from "@oh-my-pi/pi-utils";
 import { extractTextContent, extractToolCall, parseJsonPayload } from "../commit/utils";
 
@@ -39,6 +39,7 @@ import {
 } from "../config/model-resolver";
 import type { Settings } from "../config/settings";
 import { MAIN_AGENT_ID } from "../registry/agent-registry";
+import { isLocalAgentSession } from "../session/agent-session-handle";
 import { Semaphore } from "../task/parallel";
 import type { ToolSession } from "../tools";
 import { ToolError } from "../tools/tool-errors";
@@ -454,6 +455,9 @@ async function executeCompletion(
 ): Promise<EvalCompletionResult> {
 	const registry = session.modelRegistry;
 	if (!registry) throw new ToolError("completion() has no model registry.");
+	// The SDK's tool session exposes its local owner and thus its live redaction policy.
+	const owner = session.getAgentSession?.();
+	const localSession = owner && isLocalAgentSession(owner) ? owner : undefined;
 
 	const tools: Tool[] | undefined = schema
 		? [
@@ -516,12 +520,14 @@ async function executeCompletion(
 					reasoning: candidate.reasoning,
 					disableReasoning: candidate.disableReasoning,
 					toolChoice: schema ? { type: "tool", name: STRUCTURED_TOOL_NAME } : undefined,
-					// Capture this request's raw provider frames (SSE / synthesized WS
-					// frames): the local buffer backs the on-error dump; the session
-					// buffer surfaces the same frames in `/debug`.
+					// Capture SSE / synthesized WS diagnostics in both the on-error
+					// dump and `/debug`; this oneshot bypasses the session stream hooks.
 					onSseEvent: (event, model) => {
-						rawBuffer.recordEvent(event, model);
-						session.rawSseDebugBuffer?.recordEvent(event, model);
+						const protect = localSession?.obfuscator?.obfuscates();
+						const diagnostic = protect ? redactRawSseEvent(event) : event;
+						const diagnosticModel = protect ? undefined : model;
+						rawBuffer.recordEvent(diagnostic, diagnosticModel);
+						session.rawSseDebugBuffer?.recordEvent(diagnostic, diagnosticModel);
 					},
 				},
 				{ telemetry, oneshotKind: "eval_completion" },

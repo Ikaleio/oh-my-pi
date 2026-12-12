@@ -261,13 +261,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		if (!secrets) return withToolApprovalScope(() => this.#execute(toolCallId, params, signal, onUpdate, context));
 		try {
 			const result = await withToolApprovalScope(() =>
-				this.#execute(
-					toolCallId,
-					params,
-					signal,
-					onUpdate && (update => onUpdate(secrets.transformResult(update, this.tool.name) as typeof update)),
-					context,
-				),
+				this.#execute(toolCallId, params, signal, onUpdate && secrets.wrapUpdate(onUpdate), context),
 			);
 			return secrets.transformResult(result, this.tool.name) as typeof result;
 		} catch (error) {

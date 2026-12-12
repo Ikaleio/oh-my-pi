@@ -1,4 +1,4 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
 import type {
 	AnthropicCompactionPayload,
 	AssistantMessage,
@@ -424,11 +424,30 @@ export function transformNativeReplayText<
 
 type UserFacingMessage = Extract<Message, { role: "user" | "developer" | "toolResult" }>;
 
-/** Mask execution output before it crosses into hooks, events, or history. */
-export function obfuscateToolResult(
+/** Mask complete execution output before it crosses into hooks, events, or history. */
+export function obfuscateToolResult<T, TInput>(
 	obfuscator: SecretObfuscator,
-	result: AgentToolResult<unknown>,
-): AgentToolResult<unknown> {
+	result: AgentToolResult<T, TInput>,
+): AgentToolResult<T, TInput> {
+	return mapToolResult(obfuscator, result, false);
+}
+
+/** A live result is a new snapshot; an unfinished tail can reappear in the next one. */
+export function obfuscateToolUpdate<T, TInput>(
+	obfuscator: SecretObfuscator,
+	result: AgentToolResult<T, TInput>,
+): AgentToolResult<T, TInput> {
+	// A detached job's terminal snapshot is its final output, not a progress tick.
+	const job = isRecord(result.details) ? result.details.async : undefined;
+	const state = isRecord(job) ? job.state : undefined;
+	return mapToolResult(obfuscator, result, state !== "completed" && state !== "failed" && state !== "cancelled");
+}
+
+function mapToolResult<T, TInput>(
+	obfuscator: SecretObfuscator,
+	result: AgentToolResult<T, TInput>,
+	live: boolean,
+): AgentToolResult<T, TInput> {
 	if (!obfuscator.obfuscates()) return result;
 	return obfuscator.batch(() => {
 		const sharedRegexSecretValues = new SecretValueSet();
@@ -443,19 +462,127 @@ export function obfuscateToolResult(
 		mapToolResultDetails(result.details, collect);
 		if (metadata) mapToolResultMetadata(metadata, collect);
 		const redact = (text: string): string => obfuscator.obfuscate(text, sharedRegexSecretValues);
+		const project = live
+			? (text: string) => obfuscator.obfuscateToolSnapshotText(text, sharedRegexSecretValues)
+			: redact;
+		// IDs and state are complete scalar metadata, not growing output text.
+		const projectDetails = live
+			? (text: string, key?: string, parent?: string) =>
+					key === "terminalId" || (parent === "async" && (key === "jobId" || key === "state" || key === "type"))
+						? redact(text)
+						: project(text)
+			: redact;
 		let mappedContent: typeof content | undefined;
 		for (let index = 0; index < content.length; index++) {
 			const block = content[index];
-			const mapped = mapToolResultBlock(block, redact);
+			const mapped = mapToolResultBlock(block, block.type === "text" ? project : redact);
 			if (mapped === block) continue;
 			mappedContent ??= content.slice();
 			mappedContent[index] = mapped;
 		}
-		const details = mapToolResultDetails(result.details, redact);
+		const details = mapToolResultDetails(result.details, projectDetails, redact) as T;
 		const providerMetadata = metadata && mapToolResultMetadata(metadata, redact);
 		if (!mappedContent && details === result.details && providerMetadata === metadata) return result;
 		return { ...result, content: mappedContent ?? content, details, providerMetadata };
 	});
+}
+
+type CurrentObfuscator = () => SecretObfuscator | undefined;
+
+function protectToolOutput<T>(
+	getObfuscator: CurrentObfuscator,
+	project: (obfuscator: SecretObfuscator, value: T) => T,
+): (value: T) => T {
+	const initial = getObfuscator();
+	const dispatched = initial?.obfuscates() ? initial : undefined;
+	return value => {
+		const current = getObfuscator();
+		// A detached callback may outlive the run or a settings toggle. Do not remove
+		// protection from output dispatched under the previous session boundary.
+		if (dispatched && dispatched !== current) {
+			value = dispatched.withOutputRedaction(() => project(dispatched, value));
+		}
+		if (current && current === dispatched) return current.withOutputRedaction(() => project(current, value));
+		return current?.obfuscates() ? project(current, value) : value;
+	};
+}
+
+// A loop callback can pass through the extension wrapper and its native delegation.
+// Project it only once: repeatedly withholding a tail could hide more safe text.
+const protectedUpdates = new WeakSet<AgentToolUpdateCallback>();
+
+export function wrapSecretToolUpdate<T, TInput>(
+	getObfuscator: CurrentObfuscator,
+	emit: AgentToolUpdateCallback<T, TInput>,
+	normalize?: (result: unknown) => AgentToolResult<T, TInput>,
+): AgentToolUpdateCallback<T, TInput> {
+	if (protectedUpdates.has(emit)) return emit;
+	const project = protectToolOutput<AgentToolResult<T, TInput>>(getObfuscator, obfuscateToolUpdate);
+	const wrapped: AgentToolUpdateCallback<T, TInput> = result => emit(project(normalize ? normalize(result) : result));
+	protectedUpdates.add(wrapped);
+	return wrapped;
+}
+
+// The native replace and hashline previews put the display path after this
+// sentinel. Keep its classification if masking changes it, without publishing
+// any part of the raw diagnostic in the event.
+const editNoChangesPrefix = "No changes would be made";
+const projectedEditPreviewFailures = new WeakMap<object, boolean>();
+
+export function isFailedEditPreview(file: object, error: string): boolean {
+	return projectedEditPreviewFailures.get(file) ?? (error.length > 0 && !error.startsWith(editNoChangesPrefix));
+}
+
+export function wrapSecretToolStreamUpdate(
+	getObfuscator: CurrentObfuscator,
+	emit: (update: unknown) => void,
+	toolName: string,
+): (update: unknown) => void {
+	const edit = toolName === "edit";
+	const project = protectToolOutput(getObfuscator, (obfuscator, update: unknown) =>
+		obfuscator.batch(() => {
+			const shared = new SecretValueSet();
+			const collect = (text: string): string => {
+				for (const value of obfuscator.collectRegexSecretValuesForObfuscation(text)) shared.add(value);
+				return text;
+			};
+			const record = isRecord(update) ? update : undefined;
+			const complete = record?.streaming === false;
+			const redact = (text: string) => obfuscator.obfuscate(text, shared);
+			const value = (text: string, key?: string) =>
+				complete || (edit && key === "op") ? redact(text) : obfuscator.obfuscateToolSnapshotText(text, shared);
+			// An edit preview's keys form its fixed native schema, never user data.
+			const keepKey = (key: string) => key;
+			mapToolResultDetails(update, collect, edit ? keepKey : collect);
+			const masked = mapToolResultDetails(update, value, edit ? keepKey : redact);
+			if (
+				edit &&
+				complete &&
+				masked !== update &&
+				isRecord(masked) &&
+				Array.isArray(record.files) &&
+				Array.isArray(masked.files)
+			) {
+				for (let index = 0; index < record.files.length; index++) {
+					const before = record.files[index];
+					const after = masked.files[index];
+					if (
+						before === after ||
+						!isRecord(before) ||
+						typeof before.error !== "string" ||
+						!isRecord(after) ||
+						typeof after.error !== "string"
+					) {
+						continue;
+					}
+					const failed = isFailedEditPreview(before, before.error);
+					if (failed !== isFailedEditPreview(after, after.error)) projectedEditPreviewFailures.set(after, failed);
+				}
+			}
+			return masked;
+		}),
+	);
+	return update => emit(project(update));
 }
 
 function mapToolResultBlock(block: TextContent | ImageContent, transform: (text: string) => string): typeof block {
@@ -475,13 +602,21 @@ function mapToolResultBlock(block: TextContent | ImageContent, transform: (text:
 }
 
 /** Details are tool-defined data, including dynamic keys (such as filenames). */
-function mapToolResultDetails(value: unknown, transform: (text: string) => string): unknown {
-	if (typeof value === "string") return transform(value);
-	if (Array.isArray(value)) return mapNativeArray(value, item => mapToolResultDetails(item, transform));
+function mapToolResultDetails(
+	value: unknown,
+	transform: (text: string, key?: string, parent?: string) => string,
+	transformKey: (text: string) => string = transform,
+	key?: string,
+	parent?: string,
+): unknown {
+	if (typeof value === "string") return transform(value, key, parent);
+	if (Array.isArray(value)) {
+		return mapNativeArray(value, item => mapToolResultDetails(item, transform, transformKey, key, parent));
+	}
 	if (value instanceof Headers) {
 		let mapped: Headers | undefined;
 		for (const [name, header] of value) {
-			const next = transform(header);
+			const next = transform(header, name, key);
 			if (next === header) continue;
 			mapped ??= new Headers(value);
 			mapped.set(name, next);
@@ -491,17 +626,17 @@ function mapToolResultDetails(value: unknown, transform: (text: string) => strin
 	if (!isRecord(value) || ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value instanceof Blob)
 		return value;
 	let mapped: Record<string, unknown> | undefined;
-	for (const key in value) {
-		if (!Object.hasOwn(value, key)) continue;
-		const mappedKey = transform(key);
-		const child = value[key];
+	for (const childKey in value) {
+		if (!Object.hasOwn(value, childKey)) continue;
+		const mappedKey = transformKey(childKey);
+		const child = value[childKey];
 		const binaryField =
-			(key === "data" && (value.type === "image" || value.type === "audio")) ||
-			(key === "blob" && typeof value.mimeType === "string");
-		const next = binaryField ? child : mapToolResultDetails(child, transform);
-		if (mappedKey === key && next === child) continue;
+			(childKey === "data" && (value.type === "image" || value.type === "audio")) ||
+			(childKey === "blob" && typeof value.mimeType === "string");
+		const next = binaryField ? child : mapToolResultDetails(child, transform, transformKey, childKey, key);
+		if (mappedKey === childKey && next === child) continue;
 		mapped ??= { ...value };
-		if (mappedKey !== key) delete mapped[key];
+		if (mappedKey !== childKey) delete mapped[childKey];
 		Object.defineProperty(mapped, mappedKey, { value: next, enumerable: true, configurable: true, writable: true });
 	}
 	return mapped ?? value;

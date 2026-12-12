@@ -476,6 +476,8 @@ export class Agent {
 	#transformToolCallArguments?: AgentToolCallingOptions["transformToolCallArguments"];
 	#prepareToolExecutionArguments?: AgentToolCallingOptions["prepareToolExecutionArguments"];
 	#transformToolResult?: AgentToolCallingOptions["transformToolResult"];
+	#wrapToolUpdate?: AgentToolCallingOptions["wrapToolUpdate"];
+	#wrapToolStreamUpdate?: AgentToolCallingOptions["wrapToolStreamUpdate"];
 	#sanitizeToolText?: AgentToolCallingOptions["sanitizeToolText"];
 	#speculativeToolExecution?: SpeculativeToolExecutionConfig;
 	#resolveFallbackTool?: (name: string, advertised: readonly AgentTool<any>[]) => AgentTool<any> | undefined;
@@ -601,6 +603,8 @@ export class Agent {
 		this.#transformToolCallArguments = opts.transformToolCallArguments;
 		this.#prepareToolExecutionArguments = opts.prepareToolExecutionArguments;
 		this.#transformToolResult = opts.transformToolResult;
+		this.#wrapToolUpdate = opts.wrapToolUpdate;
+		this.#wrapToolStreamUpdate = opts.wrapToolStreamUpdate;
 		this.#sanitizeToolText = opts.sanitizeToolText;
 		this.#speculativeToolExecution = opts.speculativeToolExecution;
 		this.#resolveFallbackTool = opts.resolveFallbackTool;
@@ -2131,6 +2135,8 @@ export class Agent {
 			transformToolCallArguments: this.#transformToolCallArguments,
 			prepareToolExecutionArguments: this.#prepareToolExecutionArguments,
 			transformToolResult: this.#transformToolResult,
+			wrapToolUpdate: this.#wrapToolUpdate,
+			wrapToolStreamUpdate: this.#wrapToolStreamUpdate,
 			sanitizeToolText: this.#sanitizeToolText,
 			speculativeToolExecution: this.#speculativeToolExecution,
 			resolveFallbackTool: this.#resolveFallbackTool,

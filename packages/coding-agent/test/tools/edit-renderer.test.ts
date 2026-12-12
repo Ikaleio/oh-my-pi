@@ -332,10 +332,11 @@ describe("edit tool card", () => {
 		call.updateStreamPreview({
 			generation: 1,
 			streaming,
-			files: [{ path: "demo.ts", diff: "-2│const value = 1;\n+2│const value = 2;", firstChangedLine: 2 }],
+			files: [{ path: "demo.ts", diff: "-2│const value = 1;\n+2│const value = 2; // price $", firstChangedLine: 2 }],
 		});
 		const rendered = plain(rows(call, {})).join("\n");
-		expect(rendered).toContain("const value = 2;");
+		expect(rendered).toContain("const value = 2; // price");
+		expect(rendered.includes("price $")).toBe(!streaming);
 		expect(rendered).not.toContain("No changes would be made");
 	});
 

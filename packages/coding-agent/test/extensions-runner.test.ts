@@ -50,6 +50,8 @@ import {
 	deobfuscateToolArguments,
 	obfuscateToolArguments,
 	obfuscateToolResult,
+	obfuscateToolUpdate,
+	wrapSecretToolUpdate,
 } from "@oh-my-pi/pi-coding-agent/secrets/message-transform";
 import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
@@ -1928,6 +1930,8 @@ describe("ExtensionRunner", () => {
 				prepareArguments: args => deobfuscateToolArguments(obfuscator, args),
 				sanitizeArguments: args => obfuscateToolArguments(obfuscator, args),
 				transformResult: result => obfuscateToolResult(obfuscator, result),
+				transformUpdate: result => obfuscateToolUpdate(obfuscator, result),
+				wrapUpdate: emit => wrapSecretToolUpdate(() => obfuscator, emit),
 				sanitizeText: text => obfuscator.obfuscate(text),
 			};
 			const context = toolContext("yolo", { toolSecrets });

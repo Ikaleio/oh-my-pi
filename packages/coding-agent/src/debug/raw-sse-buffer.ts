@@ -250,6 +250,16 @@ function metadataTransport(response: ProviderResponseMetadata): string | undefin
 	return typeof value === "string" ? value : undefined;
 }
 
+/** Keep frame boundaries without forwarding provider text, which can contain fragments of a secret. */
+export function redactRawSseEvent(event: RawSseEvent): RawSseEvent {
+	const marker = "omp-debug-redacted";
+	return {
+		event: marker,
+		data: "",
+		raw: [`: ${marker} lines=${event.raw.length} hasData=${event.data.length > 0}`],
+	};
+}
+
 /** Bounded, observable capture of raw provider responses and SSE frames. */
 export class RawSseDebugBuffer {
 	#records: (RawSseDebugRecord | undefined)[] = [];

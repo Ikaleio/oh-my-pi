@@ -495,6 +495,7 @@ import {
 	cfgMcpShared,
 	cfgMcpStartupTimeoutMs,
 } from "./mcp/settings";
+import { obfuscateToolUpdate, wrapSecretToolStreamUpdate, wrapSecretToolUpdate } from "./secrets/message-transform";
 import { maskAssistantMessage, obfuscateProviderError, obfuscateProviderStream } from "./secrets/provider-stream";
 import { SessionSecrets } from "./secrets/session-secrets";
 import { cfgSecretsEnabled, isSecretsPasteEnabled, isSecretsScannerEnabled } from "./secrets/settings";
@@ -4134,6 +4135,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			return prepared;
 		}
 
+		const getToolObfuscator = () => secrets.obfuscator;
+		const toolObserverProtection = {
+			wrapToolUpdate: wrapSecretToolUpdate.bind(undefined, getToolObfuscator),
+			wrapToolStreamUpdate: wrapSecretToolStreamUpdate.bind(undefined, getToolObfuscator),
+		};
 		const toolSecretBoundary = (): ToolSecretBoundary | undefined => {
 			const obfuscator = secrets.obfuscator;
 			if (!obfuscator?.obfuscates()) return undefined;
@@ -4141,6 +4147,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				prepareArguments: (args, toolName) => prepareSecretArguments(obfuscator, args, toolName),
 				sanitizeArguments: args => obfuscateToolArguments(obfuscator, args),
 				transformResult: result => obfuscator.withOutputRedaction(() => obfuscateToolResult(obfuscator, result)),
+				transformUpdate: result => obfuscator.withOutputRedaction(() => obfuscateToolUpdate(obfuscator, result)),
+				wrapUpdate: emit => wrapSecretToolUpdate(() => obfuscator, emit),
 				sanitizeText: text => obfuscator.withOutputRedaction(() => obfuscator.obfuscate(text)),
 			};
 		};
@@ -5439,6 +5447,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			transformToolCallArguments,
 			prepareToolExecutionArguments,
 			transformToolResult,
+			...toolObserverProtection,
 			sanitizeToolText,
 			// A stray sloppy payload in plain text becomes a real edit tool call so
 			// the normal pipeline (validation, approval, rendering) executes it.
@@ -6625,6 +6634,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					transformToolCallArguments,
 					prepareToolExecutionArguments,
 					transformToolResult,
+					...toolObserverProtection,
 					sanitizeToolText,
 					// No fallback resolver: only `learn`/`manage_skill` execute here (the rest are refused
 					// copies), and the primary's resolver could reach main-session MCP tools.

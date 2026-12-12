@@ -2573,17 +2573,18 @@ async function streamAssistantResponse(
 							const tool = resolveToolForCall(context.tools, block, config.resolveFallbackTool);
 							if (tool?.openArgStream) {
 								try {
+									const emit = (update: unknown) =>
+										stream.push({
+											type: "tool_stream_update",
+											toolCallId: block.id,
+											toolName: block.name,
+											update,
+										});
 									const argStream = tool.openArgStream({
 										toolCallId: block.id,
 										toolName: block.name,
 										customWireName: block.customWireName,
-										emit: update =>
-											stream.push({
-												type: "tool_stream_update",
-												toolCallId: block.id,
-												toolName: block.name,
-												update,
-											}),
+										emit: config.wrapToolStreamUpdate?.(emit, block.name) ?? emit,
 									});
 									if (argStream) argStreams.set(event.contentIndex, { id: block.id, stream: argStream });
 								} catch (error) {
@@ -3850,21 +3851,23 @@ async function executeToolCalls(
 						: observableArgs;
 					if (abortBeforeToolExecution()) return;
 					executionStarted = true;
+					const emitUpdate = (partialResult: AgentToolResult<unknown>) => {
+						const event: Extract<AgentEvent, { type: "tool_execution_update" }> = {
+							type: "tool_execution_update",
+							toolCallId: toolCall.id,
+							toolName: toolCall.name,
+							args: observableArgs,
+							partialResult,
+						};
+						if (stream.done) config.onDetachedToolUpdate?.(event);
+						else stream.push(event);
+					};
 					rawResult = await tool.execute(
 						toolCall.id,
 						privateArgs,
 						record.signal,
-						partialResult => {
-							const event: Extract<AgentEvent, { type: "tool_execution_update" }> = {
-								type: "tool_execution_update",
-								toolCallId: toolCall.id,
-								toolName: toolCall.name,
-								args: observableArgs,
-								partialResult: transformResult(coerceToolResult(partialResult).result),
-							};
-							if (stream.done) config.onDetachedToolUpdate?.(event);
-							else stream.push(event);
-						},
+						config.wrapToolUpdate?.(emitUpdate, partial => coerceToolResult(partial).result) ??
+							(partial => emitUpdate(transformResult(coerceToolResult(partial).result))),
 						toolContext,
 					);
 				} finally {

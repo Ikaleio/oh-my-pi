@@ -774,20 +774,39 @@ export class SecretObfuscator {
 	streamablePrefixEnd(text: string): number {
 		if (!this.obfuscates()) return text.length;
 		if (this.#regexEntries.length > 0) return 0;
+		return this.#literalStreamablePrefixEnd(text);
+	}
+
+	/** Mask a replacement snapshot without showing a literal or placeholder start at its open end. */
+	obfuscateToolSnapshotText(text: string, sharedValues?: ReadonlySet<string>): string {
+		if (!this.obfuscates()) return text;
+		const end = this.#literalStreamablePrefixEnd(text);
+		if (end === text.length) return this.obfuscate(text, sharedValues);
+		if (end === 0) return "";
+		// A cut must not expose a full regex match by removing the context it needs.
+		if (this.#regexEntries.length > 0 && this.redactionPrefixEnd(text, end, sharedValues) !== end) return "";
+		return this.obfuscate(text.slice(0, end), sharedValues);
+	}
+
+	#literalStreamablePrefixEnd(text: string): number {
 		const partial = text.search(PARTIAL_PLACEHOLDER_RE);
 		let end = partial === -1 ? text.length : partial;
-		const spans: [number, number][] = [];
-		for (const match of text.matchAll(OVERLAPPING_PLACEHOLDER_RE)) {
-			spans.push([match.index, match.index + match[1].length]);
-		}
-		for (const literal of this.#configuredLiterals) {
-			for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at + 1)) {
-				spans.push([at, at + literal.length]);
-			}
+		const literals = this.#configuredLiterals;
+		for (const literal of literals) {
 			for (let length = Math.min(literal.length - 1, text.length); length > 0; length--) {
 				if (!text.endsWith(literal.slice(0, length))) continue;
 				end = Math.min(end, text.length - length);
 				break;
+			}
+		}
+		if (end === 0 || end === text.length) return end;
+		const spans: [number, number][] = [];
+		for (const match of text.matchAll(OVERLAPPING_PLACEHOLDER_RE)) {
+			spans.push([match.index, match.index + match[1].length]);
+		}
+		for (const literal of literals) {
+			for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at + 1)) {
+				spans.push([at, at + literal.length]);
 			}
 		}
 		// Holding the start of one secret must not release the start of another it overlaps.
