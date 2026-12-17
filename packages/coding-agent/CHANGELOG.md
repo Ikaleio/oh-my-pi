@@ -10,6 +10,10 @@
 
 ### Added
 
+- `/autoresearch` lets Main bring up a telling discovery in conversation without waiting for a status question
+- `/autoresearch` can map a range without a pass/fail prediction, carry unexpected findings across rounds and periodically seek an independent hypothesis
+- Custom Responses gateways can declare WebSocket support in `models.yml` with `compat.supportsWebsockets`. Enable `providers.openaiResponsesWebsockets` to use it.
+- Set `snapcompact.maxFrames` to reserve archive slots, evict older screenshots in batches and try a later summary method before truncating new history during automatic compaction.
 - Added `inlineImageByteBudget` to custom models and `modelOverrides` in models.yml, so a custom gateway that accepts large request bodies can state its image byte limit; snapcompact archives get half of it instead of the fixed 3 MB, which cut CJK history to about 3 frames ([#15091](https://github.com/can1357/oh-my-pi/pull/15091) by [@Ikaleio](https://github.com/Ikaleio))
 - Added `serviceTiers` to custom models and `modelOverrides` in models.yml; listing `ultrafast` lets `/fast ultra` and `tier.openai: ultrafast` send `service_tier: "ultrafast"` through a gateway instead of only to first-party OpenAI
 - A per-call `model` can be a bare model id (e.g. `claude-opus-5.5:max`) when exactly one approved model carries it; an id several approved models carry fails with the exact choices instead of picking one
@@ -18,10 +22,14 @@
 
 ### Changed
 
+- `/autoresearch` assumes personal use by default and asks agents to trace compliance restrictions to their source rather than treating earlier precautions as user requirements
+- Snapcompact fills gaps in archived dialogue with user prompts, visible replies, `out://` and peer messages, then tool intents when space permits. New archives omit visible GPT, Claude and Gemini reasoning summaries.
 - A task spawn's `effort: "hi"` now picks `xhigh` on models that support it instead of their top level (often `max`); models without `xhigh` still get their highest level, and `max` stays reachable through an explicit `:max`
 
 ### Fixed
 
+- `/autoresearch` can follow up on older reports without a surprise flag and skips invalid lead references without dropping valid assignments
+- Rebuilt Snapcompact views now honor the reading model's image byte budget after a model switch.
 - Live eval and wait cards keep their language and status with Hide Secrets enabled, and a broken tool card no longer ends the session
 - Thinking and replies stream live again while Hide Secrets is `auto`, instead of each block appearing only once it finished
 ## [19.7.1] - 2026-12-17

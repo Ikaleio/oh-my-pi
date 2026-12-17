@@ -18,7 +18,7 @@ import * as path from "node:path";
 import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { BINARY_SNIFF_BYTES, isEnoent, isProbablyBinaryHeader } from "@oh-my-pi/pi-utils";
-import { parseDirtyPathsWithStatus } from "../../autoresearch/git";
+import { parseDirtyPathsWithStatus } from "./dirty-paths";
 import {
 	type Attribution,
 	attribute,

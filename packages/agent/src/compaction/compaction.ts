@@ -63,6 +63,7 @@ import {
 	getCompactionV2PreserveData,
 	type ResponsesCompactionUsage,
 	remoteCompactionPolicyModel,
+	remoteCompactionSource,
 	requestCompactionV2Streaming,
 	shouldUseCompactionV2Streaming,
 	storeCompactionV2PreserveData,
@@ -1486,12 +1487,22 @@ export interface CompactionPreparation {
  * Creating future compactions is a separate policy: disabling it does not disable
  * Responses-family replay. Local summaries have no provider restriction.
  */
+function readsNativeHistory(source: { provider?: string; modelClass?: string }, reader: Model): boolean {
+	// A single Responses gateway may route GPT, Gemini and Claude. Older
+	// archives carry only the provider and retain the original replay policy.
+	return (
+		source.provider === reader.provider &&
+		isOpenAiRemoteCompactionApi(reader.api) &&
+		(source.modelClass === undefined || source.modelClass === reader.identity?.class)
+	);
+}
+
 export function canReplayRemoteCompaction(
 	preserveData: Record<string, unknown> | undefined,
 	activeModel: Model,
 ): boolean {
 	const remote = getCompactionV2PreserveData(preserveData) ?? getPreservedOpenAiRemoteCompactionData(preserveData);
-	return !remote || (remote.provider === activeModel.provider && isOpenAiRemoteCompactionApi(activeModel.api));
+	return !remote || readsNativeHistory(remote, activeModel);
 }
 
 /**
@@ -1503,7 +1514,7 @@ export function canReplayRemoteCompaction(
 export function canReplayRemoteCompactionFrom(compactor: Model, reader: Model): boolean {
 	return (
 		!isOpenAiRemoteCompactionApi(compactor.remoteCompaction?.api ?? compactor.api) ||
-		(compactor.provider === reader.provider && isOpenAiRemoteCompactionApi(reader.api))
+		readsNativeHistory(remoteCompactionSource(compactor), reader)
 	);
 }
 
@@ -1524,11 +1535,7 @@ export function remotePreserveReusable(
 ): boolean {
 	const remote = getCompactionV2PreserveData(preserveData) ?? getPreservedOpenAiRemoteCompactionData(preserveData);
 	if (!remote) return true;
-	return (
-		remote.provider === activeModel.provider &&
-		isOpenAiRemoteCompactionApi(activeModel.api) &&
-		shouldUseProviderNativeCompaction(activeModel, settings)
-	);
+	return readsNativeHistory(remote, activeModel) && shouldUseProviderNativeCompaction(activeModel, settings);
 }
 
 /**
@@ -2093,7 +2100,7 @@ export async function compact(
 	) {
 		const previousRemoteCompaction = getCompactionV2PreserveData(previousPreserveData);
 		const previousReplacementHistory =
-			previousRemoteCompaction?.provider === model.provider
+			previousRemoteCompaction && readsNativeHistory(previousRemoteCompaction, model)
 				? previousRemoteCompaction.replacementHistory
 				: undefined;
 		const convertToLlm = summaryOptions.convertToLlm ?? defaultConvertToLlm;
@@ -2304,9 +2311,9 @@ export async function compact(
 		const previousRemoteCompaction = getPreservedOpenAiRemoteCompactionData(previousPreserveData);
 		const previousV2Compaction = getCompactionV2PreserveData(previousPreserveData);
 		const previousReplacementHistory =
-			previousRemoteCompaction?.provider === model.provider
+			previousRemoteCompaction && readsNativeHistory(previousRemoteCompaction, model)
 				? previousRemoteCompaction.replacementHistory
-				: previousV2Compaction?.provider === model.provider
+				: previousV2Compaction && readsNativeHistory(previousV2Compaction, model)
 					? previousV2Compaction.replacementHistory
 					: undefined;
 		const convertToLlm = summaryOptions.convertToLlm ?? defaultConvertToLlm;

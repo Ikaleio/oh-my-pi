@@ -140,6 +140,8 @@ export interface StructuredSubagentRequest {
 	 */
 	steps?: string[];
 	agent?: string;
+	/** Private bundled definition supplied by the host, never by task or eval arguments. */
+	hostAgent?: AgentDefinition;
 	/**
 	 * Model chosen by host code (SDK callers, `omp cleanse --model`).
 	 * Not gated by `task.perCallModel`.
@@ -536,9 +538,19 @@ export async function resolveEffectiveSubagentPolicy(
 	const denial = spawnDenial(request.session, agentName, request.blockedAgent);
 	if (denial) throw new StructuredSubagentError("preflight", denial);
 
-	const discovery = await discoverAgentsShared(request.session.cwd, request.session.effectiveExtensionRoots?.());
-	const sessionAgents = request.session.getSessionAgents?.() ?? [];
-	const agents = [...discovery.agents, ...sessionAgents];
+	const { hostAgent } = request;
+	if (
+		hostAgent !== undefined &&
+		(hostAgent?.source !== "bundled" || hostAgent.name !== request.agent || hostAgent.name !== agentName)
+	) {
+		throw new StructuredSubagentError("preflight", "Invalid host agent definition");
+	}
+	// A private role is local to this invocation, not a contribution to shared discovery.
+	const discovery: DiscoveryResult = hostAgent
+		? { agents: [hostAgent], projectAgentsDir: null }
+		: await discoverAgentsShared(request.session.cwd, request.session.effectiveExtensionRoots?.());
+	const sessionAgents = hostAgent ? [] : (request.session.getSessionAgents?.() ?? []);
+	const agents = sessionAgents.length ? [...discovery.agents, ...sessionAgents] : discovery.agents;
 	const agent = getAgent(agents, agentName);
 	if (!agent) {
 		const available = agents.map(candidate => candidate.name).join(", ") || "none";
@@ -821,7 +833,8 @@ function buildExecutorOptions(
 	const { session } = request;
 	const { skills, autoloadSkills } = resolveAutoloadSkills(session, policy.agent);
 	const localProtocolOptions = sessionLocalProtocolOptions(session);
-	const restrictToolNames = policy.planMode || session.restrictToolNames === true;
+	// Private host roles never inherit discovered tools, MCP, or ambient extensions.
+	const restrictToolNames = policy.planMode || session.restrictToolNames === true || !!request.hostAgent;
 	const enableMCP = !restrictToolNames && (session.enableMCP ?? true);
 	return {
 		cwd: session.cwd,
@@ -886,7 +899,8 @@ function buildExecutorOptions(
 		restrictToolNames,
 		// The opt-in belongs to a restricted parent; plan mode restricting an
 		// unrestricted parent's child does not admit extension tools.
-		allowRestrictedExtensionTools: session.allowRestrictedExtensionTools,
+		allowRestrictedExtensionTools: request.hostAgent ? false : session.allowRestrictedExtensionTools,
+		hostToolsOnly: !!request.hostAgent && !session.restrictToolNames && !policy.planMode,
 		keepAlive: request.keepAlive,
 		signal: request.signal,
 		eventBus: session.eventBus,
@@ -943,7 +957,7 @@ async function loadPlanReference(
 	request: StructuredSubagentRequest,
 	policy: EffectiveSubagentPolicy,
 ): Promise<{ path: string; content: string } | undefined> {
-	if (policy.planMode) return undefined;
+	if (policy.planMode || request.hostAgent !== undefined) return undefined;
 	return loadOverallPlanReference(
 		request.session.getPlanReferencePath?.() ?? "local://PLAN.md",
 		sessionLocalProtocolOptions(request.session),

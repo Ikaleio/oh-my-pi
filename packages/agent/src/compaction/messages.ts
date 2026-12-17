@@ -64,7 +64,7 @@ export interface CompactionSummaryMessage {
 	 *  imaged middle, then new text region. When present, `summary` is already
 	 *  the final lead-in text (no legacy wrapper applied). */
 	blocks?: (TextContent | ImageContent)[];
-	/** User-written prompts of the summarized span, shown before `blocks` (see `retained-prompts.md`). Kept apart
+	/** User prompts and visible replies from the summarized span, shown before `blocks` (see `retained-prompts.md`). Kept apart
 	 *  from `blocks` so a copy of the message still carries them and a text-only reader can swap the archive. */
 	retainedPrompts?: TextContent[];
 	/** Snapcompact image blocks, kept for display counts / legacy consumers. */

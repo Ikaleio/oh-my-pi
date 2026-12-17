@@ -8,6 +8,8 @@ import {
 import { LIVE_TRANSCRIPT_ENTRY_TYPE } from "./transcript/messages";
 import { titleTextFromSkillPrompt } from "./transcript/skill-title-input";
 import { diagnosticTranscriptMessage } from "./diagnostic-transcript";
+import { InternalUrlRouter } from "../internal-urls/router";
+import { splitUrlScheme } from "../internal-urls/url-scheme";
 import {
 	canReplayRemoteCompaction,
 	getAnthropicCompactionPayload,
@@ -265,7 +267,7 @@ export interface BuildSessionContextOptions {
 	 */
 	model?: Model;
 	/**
-	 * Token budget for user-written prompts kept as plain text beside a snapcompact
+	 * Token budget for user prompts and visible replies kept as plain text beside a snapcompact
 	 * archive (`compaction.v2RetainedMessageBudget`). Unset: {@link V2_RETAINED_MESSAGE_TOKEN_BUDGET}.
 	 * A compaction that saved {@link RETAINED_PROMPT_BUDGET_KEY} keeps at most that many.
 	 */
@@ -321,22 +323,36 @@ function snapcompactHistoryBlocksForContext(
 	return snapcompact.historyBlocks(archive, snapcompactHistoryBlockOptions(archive, options));
 }
 
+/** Old sessions can contain successful out:// writes even though the scheme is no longer registered. */
+function conversationWriteTarget(path: unknown): "reply" | "coordination" | undefined {
+	if (typeof path !== "string") return undefined;
+	if (/^out:\/{1,2}/i.test(path)) return "reply";
+	const router = InternalUrlRouter.instance();
+	const url = splitUrlScheme(router.normalize(path));
+	return url && router.spec(url.scheme)?.write?.scope === "coordination" ? "coordination" : undefined;
+}
+
+interface RetainedTurn {
+	index: number;
+	role: "user" | "assistant" | "coordination" | "intent";
+	text: string;
+}
+
 /**
- * User-written text from the summarized span `[start, end)`, kept as plain text
- * beside a snapcompact archive. The archive's frames can drop chronological middle
- * content, so these messages are read back from the session path, newest first,
- * under the V2 retained-message token budget (~4 characters per token). A prompt
- * that the archive's text edges also show verbatim can appear twice: matching it
- * against the serialized edges would need the serializer's exact section bounds.
- * The prompts render through retained-prompts.md, which labels them as user instructions and marks a cut.
+ * Recover dialogue from the active branch even if the corresponding frames were
+ * trimmed. User prompts have first claim on the budget. Spend the remainder on
+ * whole visible replies, including progress between tool calls. Both passes use
+ * the same cut and reset boundaries as the archive planner.
  */
-function retainedUserTextBlock(
+function retainedDialogueBlock(
 	path: readonly SessionEntry[],
 	start: number,
 	end: number,
 	maxTokens: number = V2_RETAINED_MESSAGE_TOKEN_BUDGET,
+	archive?: snapcompact.Archive,
 ): TextContent | undefined {
-	const kept: string[] = [];
+	const archived = snapcompact.archivedDialogue(archive);
+	const kept: RetainedTurn[] = [];
 	let remaining = maxTokens;
 	let truncated = false;
 	for (let i = end - 1; i >= start; i--) {
@@ -348,38 +364,102 @@ function retainedUserTextBlock(
 					? customMessageEntryMessage(entry)
 					: undefined;
 		const text = message ? userWrittenText(message)?.trim() : undefined;
-		if (!text) continue;
+		if (!text || archived("user", text)) continue;
 		if (remaining <= 0) {
 			truncated = true;
 			break;
 		}
 		const tokens = Math.ceil(text.length / 4);
 		if (tokens <= remaining) {
-			kept.push(text);
+			kept.push({ index: i, role: "user", text });
 			remaining -= tokens;
 			continue;
 		}
 		// Cut at the budget, never inside a surrogate pair.
 		const cut = remaining * 4;
 		const unit = text.charCodeAt(cut - 1);
-		kept.push(text.slice(0, unit >= 0xd800 && unit <= 0xdbff ? cut - 1 : cut));
+		kept.push({ index: i, role: "user", text: text.slice(0, unit >= 0xd800 && unit <= 0xdbff ? cut - 1 : cut) });
 		remaining = 0;
 		truncated = true;
 	}
+	const delivered = new Set<string>();
+	const intents: RetainedTurn[] = [];
+	// A handoff already replaced historical replies with its own account.
+	// Keep recovering the user's words across it, but don't bring the whole
+	// old conversation back on the first snapcompact after a handoff.
+	let replyStart = start;
+	for (let i = end - 1; i >= start; i--) {
+		const entry = path[i];
+		if (entry.type !== "compaction" || (entry.method !== "handoff" && entry.method !== "soft")) continue;
+		const tail = path.findIndex(item => item.id === entry.firstKeptEntryId);
+		replyStart = tail >= start && tail < i ? tail : i + 1;
+		break;
+	}
+	let repliesTruncated = false;
+	const keep = (turn: RetainedTurn): boolean => {
+		if (archived(turn.role, turn.text)) return true;
+		// Match the byte estimate for multilingual replies. The archive planner
+		// measures the rendered block again with the active tokenizer.
+		const tokens = Math.ceil(Buffer.byteLength(turn.text) / 4);
+		if (tokens > remaining) return false;
+		kept.push(turn);
+		remaining -= tokens;
+		return true;
+	};
+	for (let i = end - 1; i >= replyStart; i--) {
+		const entry = path[i];
+		if (entry.type !== "message") continue;
+		const message = entry.message;
+		if (message.role === "toolResult") {
+			const replies = isRecord(message.details) ? message.details.replies : undefined;
+			const text = Array.isArray(replies)
+				? replies.filter(reply => typeof reply === "string").join("\n").trim()
+				: "";
+			if (text) {
+				if (!keep({ index: i, role: "assistant", text })) repliesTruncated = true;
+			} else if (message.toolName === "write" && !message.isError) {
+				delivered.add(message.toolCallId);
+			}
+			continue;
+		}
+		if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") continue;
+		const text = textContent(message.content, "\n").trim();
+		if (text && !keep({ index: i, role: "assistant", text })) {
+			repliesTruncated = true;
+			break;
+		}
+		for (const block of message.content) {
+			if (block.type !== "toolCall") continue;
+			if (block.name === "write" && delivered.delete(block.id)) {
+				const scope = conversationWriteTarget(block.arguments.path ?? block.arguments.file_path);
+				const content = block.arguments.content;
+				if (scope && typeof content === "string" && content.trim()) {
+					const role = scope === "reply" ? "assistant" : "coordination";
+					if (!keep({ index: i, role, text: content.trim() })) repliesTruncated = true;
+					continue;
+				}
+			}
+			// Only a title can survive a silent run. Never copy raw command arguments or output here.
+			if (!text && block.intent?.trim()) intents.push({ index: i, role: "intent", text: block.intent.trim() });
+		}
+	}
+	for (const intent of intents) if (!keep(intent)) break;
 	if (kept.length === 0) return undefined;
-	return { type: "text", text: prompt.render(retainedPromptsTemplate, { prompts: kept.reverse(), truncated }) };
+	kept.sort((a, b) => a.index - b.index);
+	return { type: "text", text: prompt.render(retainedPromptsTemplate, { turns: kept, truncated, repliesTruncated }) };
 }
 
 /**
  * The retained-prompt block {@link buildSessionContext} will put beside a snapcompact
  * archive appended at the end of `path` that keeps entries from `firstKeptEntryId`:
- * the user prompts after the latest reset boundary and before the kept region.
+ * the dialogue after the latest reset boundary and before the kept region.
  * Frame planners charge it against the room under the compaction trigger.
  */
 export function pendingRetainedPromptsBlock(
 	path: readonly SessionEntry[],
 	firstKeptEntryId: string,
 	maxTokens?: number,
+	archive?: snapcompact.Archive,
 ): TextContent | undefined {
 	let start = 0;
 	let end = path.length;
@@ -388,7 +468,7 @@ export function pendingRetainedPromptsBlock(
 		if (entry.type === "reset_boundary") start = i + 1;
 		else if (entry.id === firstKeptEntryId) end = i;
 	}
-	return retainedUserTextBlock(path, start, Math.max(start, end), maxTokens);
+	return retainedDialogueBlock(path, start, Math.max(start, end), maxTokens, archive);
 }
 
 /** The text of a prompt the user wrote: never agent-sent, synthetic, or excluded from context. */
@@ -827,11 +907,14 @@ export function buildBranchContext(
 		const configuredBudget = options?.retainedMessageTokenBudget ?? V2_RETAINED_MESSAGE_TOKEN_BUDGET;
 		const retainedPrompts =
 			snapcompactArchive && snapcompactBlocks
-				? retainedUserTextBlock(
+				? retainedDialogueBlock(
 						path,
 						resetBoundaryIdx + 1,
 						firstKeptIdx >= 0 ? firstKeptIdx : compactionIdx,
 						savedBudget === undefined ? configuredBudget : Math.min(savedBudget, configuredBudget),
+						snapcompactBlocks.filter(block => block.type === "image").length === snapcompactArchive.frames.length
+							? snapcompactArchive
+							: undefined,
 					)
 				: undefined;
 		const compactionSummaryMsg = createCompactionSummaryMessage(

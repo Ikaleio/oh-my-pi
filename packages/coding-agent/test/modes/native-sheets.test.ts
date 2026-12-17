@@ -9,7 +9,7 @@ import { createRoot, effect, type JSXNode, nativeRendering, signal } from "@oh-m
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { withTimeout } from "@oh-my-pi/pi-utils";
 import { createDashboardController } from "../../src/autoresearch/dashboard";
-import { createExperimentState } from "../../src/autoresearch/state";
+import { ResearchProject } from "../../src/autoresearch/journal";
 import type { AutoresearchDashboardRuntime } from "../../src/ui/apps/autoresearch";
 import { presentFullscreen } from "../../src/ui/apps/fullscreen";
 import { GitHelp, gitHelpSheet } from "../../src/ui/apps/git";
@@ -416,18 +416,16 @@ describe("sheets Tern draws", () => {
 		closed();
 	});
 
-	it("titles the autoresearch sheet by the experiment and closes it on q", async () => {
+	it("updates the autoresearch sheet with the current goal and restores the draft on q", async () => {
 		await using ui = await nativeShell(mode.shell);
-		const runtime: AutoresearchDashboardRuntime = {
-			autoresearchMode: true,
-			dashboardExpanded: false,
-			state: { ...createExperimentState(), name: "Speed up the parser" },
-			lastRunSummary: { runNumber: 1, passed: true, parsedPrimary: 120 },
-			runningExperiment: { startedAt: Date.now(), command: "bun run bench" },
-		};
+		const controller = createDashboardController();
+		const project = new ResearchProject("parsing");
+		const metadata = { project: project.id, timestamp: "2026-01-01T00:00:00Z" };
+		project.apply({ ...metadata, id: "question", kind: "start", original: "Speed up the parser" });
+		const runtime: AutoresearchDashboardRuntime = { project, dashboardExpanded: false };
 		let shown: Promise<void> | undefined;
 		const closed = await overDraft(ui, async () => {
-			shown = createDashboardController().showOverlay(
+			shown = controller.showOverlay(
 				{
 					hasUI: true,
 					ui: { setWidget: () => {}, custom: (factory, options) => mode.showHookCustom(factory, options) },
@@ -447,9 +445,26 @@ describe("sheets Tern draws", () => {
 			"omp.app.autoresearch",
 		);
 
+		project.apply({ ...metadata, id: "brief", kind: "handoff", text: "Preserve output" });
+		project.apply({ ...metadata, id: "goal", kind: "revise", text: "Check\n\x1b[31mmemory\x1b[0m" });
+		controller.requestRender();
+		const screen = expectLayout(
+			ui,
+			"autoresearch",
+			"lg",
+			"bottom",
+			[{ t: "Check memory" }, { s: "muted", t: " · Autoresearch" }],
+			"omp.app.autoresearch",
+		);
+		const content = JSON.stringify(ui.tree(screen.id));
+		expect(content).toContain("Check memory");
+		expect(content).toContain("local://research/parsing/goal.md");
+		expect(content).not.toContain("[31m");
+
 		ui.type("q");
 		await shown;
 		closed();
+		expect(project.status).toBe("running");
 	});
 
 	it("titles the annotation sheet by what is under review", async () => {

@@ -3295,6 +3295,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async handleLoopCommand(args = ""): Promise<string | undefined> {
+		if (!this.loopModeEnabled && this.session.isResearchActive) {
+			this.showWarning("Exit autoresearch mode first.");
+			return undefined;
+		}
 		const parsed = parseLoopArgs(args);
 		if (typeof parsed === "string") {
 			this.showError(parsed);
@@ -3328,12 +3332,12 @@ export class InteractiveMode implements InteractiveModeContext {
 	#getSessionModeState(): SessionModeState {
 		const goalState = this.session.getGoalModeState();
 		// A completed goal keeps its tool until the turn ends; it stays active until #exitGoalMode tears it down.
-		const goalActive = this.goalModeEnabled || goalState?.mode === "exiting";
+		const goalActive = this.goalModeEnabled || goalState?.enabled === true || goalState?.mode === "exiting";
 		return {
 			plan: this.planModeEnabled
 				? { status: "active", planFilePath: this.session.getPlanModeState()?.planFilePath }
 				: { status: "inactive" },
-			vibe: { status: this.vibeModeEnabled ? "active" : "inactive" },
+			vibe: { status: this.vibeModeEnabled || this.#vibeModeEntry ? "active" : "inactive" },
 			precise: { status: this.preciseModeEnabled ? "active" : "inactive" },
 			goal:
 				goalActive || this.goalModePaused
@@ -3424,6 +3428,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	): { code: "conflict" | "disabled" | "invalid_request"; message: string } | (() => Promise<void>) | undefined {
 		const invalid = (message: string) => ({ code: "invalid_request" as const, message });
 		const conflict = (mode: string) => ({ code: "conflict" as const, message: `Exit ${mode} mode first.` });
+		if ((request?.action === "enter" || request?.action === "resume") && this.session.isResearchActive) {
+			return conflict("autoresearch");
+		}
 		const goalDisabled = { code: "disabled" as const, message: "Goal mode is disabled in settings (goal.enabled)." };
 		const goalBlocks = this.goalModeEnabled || this.goalModePaused;
 		switch (request?.mode) {
@@ -4868,6 +4875,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		const planFilePath = options?.planFilePath ?? (await this.#getPlanFilePath());
+		if (this.session.isResearchActive) return this.showWarning("Exit autoresearch mode first.");
 		const previousTools = this.session.getEnabledToolNames();
 		const previousMountedTools = this.session.getMountedToolCommandNames();
 		// The plan is drafted with `write`: activate it only as the built-in (#3165); an extension `write` would
@@ -5681,6 +5689,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async handlePlanModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
+		if (!this.planModeEnabled && this.session.isResearchActive) {
+			this.showWarning("Exit autoresearch mode first.");
+			return false;
+		}
 		if (this.goalModeEnabled || this.goalModePaused) {
 			this.showWarning("Exit goal mode first.");
 			return false;
@@ -5712,7 +5724,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			return false;
 		}
 		await this.#enterPlanMode();
-		if (!initialPrompt && !input?.richText?.length) return false;
+		if (!this.planModeEnabled || (!initialPrompt && !input?.richText?.length)) return false;
 		const text = initialPrompt ?? "";
 		if (isKnownSkillCommand(this, text)) {
 			await invokeSkillCommandFromText(this, text, "steer", {
@@ -5757,6 +5769,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	 * context; exiting restores the previous toolset and kills every worker session.
 	 */
 	async handleVibeModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
+		if (!this.vibeModeEnabled && this.session.isResearchActive) {
+			this.showWarning("Exit autoresearch mode first.");
+			return false;
+		}
 		if (this.vibeModeEnabled) {
 			await this.#exitVibeMode();
 			return false;
@@ -5898,6 +5914,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	 * corrections before marking the session done.
 	 */
 	async handlePreciseModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
+		if (!this.preciseModeEnabled && this.session.isResearchActive) {
+			this.showWarning("Exit autoresearch mode first.");
+			return false;
+		}
 		if (this.preciseModeEnabled) {
 			await this.#exitPreciseMode();
 			return false;
@@ -5975,9 +5995,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.showStatus(nextBudget === undefined ? "Goal budget cleared." : `Goal budget set to ${nextBudget}.`);
 	}
 
-	/** Plan, vibe, or precise mode, or the setting, refuses `/goal` commands (warned). */
-	#goalCommandBlocked(): boolean {
-		if (this.planModeEnabled) this.showWarning("Exit plan mode first.");
+	/** Conflicting modes or the setting, refuses `/goal` commands (warned). */
+	#goalCommandBlocked(entering = true): boolean {
+		if (entering && this.session.isResearchActive) this.showWarning("Exit autoresearch mode first.");
+		else if (this.planModeEnabled) this.showWarning("Exit plan mode first.");
 		else if (this.vibeModeEnabled) this.showWarning("Exit vibe mode first.");
 		else if (this.preciseModeEnabled) this.showWarning("Exit precise mode first.");
 		else if (!cfgGoalEnabled.get(this.session.settings)) {
@@ -5993,8 +6014,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async handleGoalModeCommand(rest?: string, input?: ModePromptInput): Promise<boolean> {
-		if (this.#goalCommandBlocked()) return false;
 		const { sub, rest: subRest } = parseGoalSubcommand(rest ?? "");
+		if (this.#goalCommandBlocked(!sub || sub === "set" || sub === "resume")) return false;
 		if (sub) {
 			return await this.#dispatchGoalSubcommand(
 				sub,
@@ -6182,6 +6203,10 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	/** Enter through the same goal activation path as `/goal set`, then start its first turn. */
 	async startGoalAtStartup(objective: string): Promise<void> {
+		if (this.session.isResearchActive) {
+			this.showWarning("Exit autoresearch mode first.");
+			return;
+		}
 		await this.#enterGoalMode({ objective, silent: true });
 		if (!this.goalModeEnabled) return;
 		this.#resetGoalContinuationSuppression();
@@ -6194,6 +6219,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async #startGoalFromObjective(objective: string, input?: ModePromptInput): Promise<boolean> {
+		if (this.session.isResearchActive) {
+			this.showWarning("Exit autoresearch mode first.");
+			return false;
+		}
 		await this.#enterGoalMode({ objective, silent: true });
 		this.#resetGoalContinuationSuppression();
 		return this.#dispatchModePrompt(objective, input);

@@ -617,6 +617,8 @@ export interface ExecutorOptions {
 	restrictToolNames?: boolean;
 	/** With {@link restrictToolNames}, admit tools registered by the child's bound extensions. */
 	allowRestrictedExtensionTools?: boolean;
+	/** Private host role: admit explicitly named custom tools and its configured peer channel only. */
+	hostToolsOnly?: boolean;
 	signal?: AbortSignal;
 	onProgress?: (progress: AgentProgress) => void;
 	/** Receives each tool call the subagent finishes, with its result text; feeds the task job's widget. */
@@ -6096,6 +6098,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 					outputSchemaMode: options.outputSchemaMode,
 					restrictToolNames,
 					allowRestrictedExtensionTools: options.allowRestrictedExtensionTools,
+					allowRestrictedCustomTools: options.hostToolsOnly,
+					allowRestrictedIrc: options.hostToolsOnly && ircEnabled,
 					requireYieldTool: structured,
 					contextFiles: options.contextFiles,
 					noContextFiles: options.noContextFiles,

@@ -6,6 +6,7 @@ import type { Goal } from "../tools/details/goal";
 import type { GoalBudgetSteering, GoalModeState, GoalRuntimeEvent, GoalTokenUsage } from "./state";
 
 export interface GoalRuntimeHost {
+	isResearchActive?(): boolean;
 	getState(): GoalModeState | undefined;
 	setState(state: GoalModeState | undefined): void;
 	getCurrentUsage(): GoalTokenUsage;
@@ -396,6 +397,7 @@ export class GoalRuntime {
 		if (!objective) throw new Error("objective is required when op=create");
 		validateTokenBudget(input.tokenBudget);
 		return await this.#withAccounting(async () => {
+			if (this.#host.isResearchActive?.()) throw new Error("Exit autoresearch mode first.");
 			const existing = this.#host.getState();
 			if (existing?.goal && existing.goal.status !== "dropped" && existing.goal.status !== "complete") {
 				throw new Error("cannot create a new goal because this session already has a goal");
@@ -413,11 +415,13 @@ export class GoalRuntime {
 		if (!objective) throw new Error("objective is required when op=replace");
 		validateTokenBudget(input.tokenBudget);
 		return await this.#withAccounting(async () => {
+			if (this.#host.isResearchActive?.()) throw new Error("Exit autoresearch mode first.");
 			const existing = this.#host.getState();
 			if (!existing?.enabled || !isAccountingStatus(existing.goal)) {
 				throw new Error("cannot replace goal because no goal is active");
 			}
 			await this.#flushUsageLocked("suppressed");
+			if (this.#host.isResearchActive?.()) throw new Error("Exit autoresearch mode first.");
 			const state = this.#createGoalState(objective, input.tokenBudget);
 			this.#budgetReportedFor = undefined;
 			this.#markActiveAccounting(state.goal);
@@ -428,6 +432,7 @@ export class GoalRuntime {
 
 	async resumeGoal(): Promise<GoalModeState> {
 		return await this.#withAccounting(async () => {
+			if (this.#host.isResearchActive?.()) throw new Error("Exit autoresearch mode first.");
 			const state = this.#getStateClone();
 			if (!state?.goal) throw new Error("No paused goal.");
 			if (state.goal.status === "complete") throw new Error("Goal is already complete.");

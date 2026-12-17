@@ -258,11 +258,12 @@ providers:
   openaiResponsesWebsockets: true
 ```
 
-The catalog's `supports-websockets` KDL rule marks capability, not enablement.
-It covers OpenAI `openai-responses`, including custom providers that inherit that
-provider type. Copilot, OpenRouter and other unmarked provider/API combinations
-remain on HTTP/SSE. The independent `providers.openaiWebsockets: auto|off|on` setting
-and `PI_CODEX_WEBSOCKET` continue to govern Codex only.
+The catalog's `supports-websockets` KDL rule supplies the default capability.
+For a custom gateway that implements WebSockets on `/v1/responses`, set
+`compat.supportsWebsockets: true` on its provider or model in `models.yml`.
+Set it to `false` to keep an endpoint on HTTP/SSE. This override applies only to
+`openai-responses`. The independent `providers.openaiWebsockets: auto|off|on`
+setting and `PI_CODEX_WEBSOCKET` continue to govern Codex only.
 
 Model and request `preferWebsockets` can only narrow OMP's setting: **either explicit
 `false` disables WS**, even if the other is `true`. Turning the setting off cannot

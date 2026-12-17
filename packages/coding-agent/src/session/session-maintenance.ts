@@ -174,6 +174,7 @@ import {
 	cfgCompactionMethodOrder,
 	cfgCompactionV2RetainedMessageBudget,
 	cfgContextPromotionEnabled,
+	cfgSnapcompactMaxFrames,
 	cfgSnapcompactModels,
 	cfgSnapcompactShape,
 } from "./context-settings";
@@ -718,8 +719,8 @@ interface ArchiveReader {
 	withoutFrames: boolean;
 	/** Snapcompact is allowed to send this reader images, even if it normally prefers text. */
 	readsImages: boolean;
-	/** All three flags as one value, for caches and scan bookkeeping. */
-	key: `${boolean}:${boolean}:${boolean}`;
+	maxFrameDataBytes: number;
+	key: `${boolean}:${boolean}:${boolean}:${number}`;
 }
 
 /**
@@ -872,11 +873,13 @@ export class SessionMaintenance {
 		const excludeThinking = !snapcompact.readerIncludesThinking(model);
 		const readsImages = snapcompactAllowsModel(model, cfgSnapcompactModels.get(this.#host.settings));
 		const withoutFrames = !readsImages || snapcompact.readerTakesArchiveText(model);
+		const maxFrameDataBytes = snapcompact.frameDataBytesBudget(model);
 		return {
 			excludeThinking,
 			withoutFrames,
 			readsImages,
-			key: `${excludeThinking}:${withoutFrames}:${readsImages}`,
+			maxFrameDataBytes,
+			key: `${excludeThinking}:${withoutFrames}:${readsImages}:${maxFrameDataBytes}`,
 		};
 	}
 
@@ -5009,11 +5012,10 @@ export class SessionMaintenance {
 		};
 	}
 
-	/** Window-independent frame cap for `model`: the bundled default, the per-request payload budget and the provider
-	 *  image budget. */
+	/** Limit frames by configuration, payload size and the provider's image budget. */
 	#snapcompactFrameHardCap(shape: snapcompact.Shape, model: Model | undefined = this.#model): number {
 		return Math.min(
-			snapcompact.MAX_FRAMES_DEFAULT,
+			cfgSnapcompactMaxFrames.get(this.#host.settings),
 			snapcompact.maxFramesForDataBudget(shape, snapcompact.frameDataBytesBudget(model)),
 			snapcompact.providerFrameBudget(model),
 		);
@@ -5139,7 +5141,7 @@ export class SessionMaintenance {
 		const probeText = withLoopPhase("compaction.snapcompact", () => {
 			const text = snapcompact.serializeConversation(
 				convertToLlm(preparation.messagesToSummarize.concat(preparation.turnPrefixMessages)),
-				{ includeThinking },
+				{ includeThinking, omitReasoningSummaries: true },
 			);
 			return snapcompact.renderabilityProbeText(
 				text,
@@ -5197,7 +5199,8 @@ export class SessionMaintenance {
 		settings: EngineCompactionSettings,
 		pendingTokens: number,
 	): Promise<snapcompact.CompactionResult | undefined> {
-		let result = await snapcompact.compact(preparation, options);
+		const renderOptions = { ...options, omitReasoningSummaries: true };
+		let result = await snapcompact.compact(preparation, renderOptions);
 		let framePayloadBytes = this.#snapcompactFramePayloadBytes(result);
 		const ctxWindow = this.#model?.contextWindow ?? 0;
 		const frameByteBudget = snapcompact.frameDataBytesBudget(this.#model);
@@ -5233,7 +5236,7 @@ export class SessionMaintenance {
 				targetTokens,
 				maxFrames,
 			});
-			result = await snapcompact.compact(preparation, { ...options, maxFrames });
+			result = await snapcompact.compact(preparation, { ...renderOptions, maxFrames });
 			framePayloadBytes = this.#snapcompactFramePayloadBytes(result);
 		}
 		// The rebuild puts the summarized span's user prompts beside the archive; they
@@ -5871,8 +5874,9 @@ export class SessionMaintenance {
 	): snapcompact.CompactionResult {
 		const room = Math.floor(roomTokens);
 		const configured = cfgCompactionV2RetainedMessageBudget.get(this.#host.settings);
+		const archive = snapcompact.getPreservedArchive(result.preserveData);
 		const fits = (budget: number): boolean => {
-			const block = pendingRetainedPromptsBlock(path, result.firstKeptEntryId, budget);
+			const block = pendingRetainedPromptsBlock(path, result.firstKeptEntryId, budget, archive);
 			return !block || this.#tokenizer.countTokens(block.text) <= room;
 		};
 		// The configured budget fits: nothing to save, and no budget carried from the previous archive either.
@@ -5883,7 +5887,7 @@ export class SessionMaintenance {
 		// The block's real token count drifts from its ~4 chars/token budget and adds
 		// the retained-prompts template; shrink by the overshoot until it fits.
 		for (let attempt = 0; budget > 0; attempt++) {
-			const block = pendingRetainedPromptsBlock(path, result.firstKeptEntryId, budget);
+			const block = pendingRetainedPromptsBlock(path, result.firstKeptEntryId, budget, archive);
 			if (!block) break;
 			const overshoot = this.#tokenizer.countTokens(block.text) - room;
 			if (overshoot <= 0) break;
@@ -6371,7 +6375,7 @@ export class SessionMaintenance {
 		const cached = cache.get(reader.key);
 		if (cached?.view === view) return cached.message;
 		// The view replaces only the archive; the retained prompts travel in `retainedPrompts`, untouched.
-		const blocks = this.#host.sessionManager.snapcompactHistoryBlocks(view.archive);
+		const blocks = this.#host.sessionManager.snapcompactHistoryBlocks(view.archive, reader.maxFrameDataBytes);
 		const images = blocks.filter(block => block.type === "image");
 		const readerMessage: CompactionSummaryMessage = {
 			...message,
@@ -7288,6 +7292,27 @@ export class SessionMaintenance {
 						if (!snapcompactResult) {
 							snapcompactBlocker =
 								"snapcompact produced too much standing image payload; trying the next preferred compaction method.";
+						}
+						if (snapcompactResult && cfgSnapcompactMaxFrames.isConfigured(this.#host.settings)) {
+							// truncatedChars is cumulative. A loss in an older archive must
+							// not force a handoff when this pass fits all its input.
+							const previous = snapcompact.getPreservedArchive(preparation.previousPreserveData);
+							const current = snapcompact.getPreservedArchive(snapcompactResult.preserveData);
+							if (
+								current &&
+								current.truncatedChars > (previous?.truncatedChars ?? 0) &&
+								methods
+									.slice(methodIndex + 1)
+									.some(
+										next =>
+											(next === "handoff" || next === "soft") &&
+											isCompactionMethodUsable(next, reason, this.#model, compactionSettings),
+									)
+							) {
+								snapcompactBlocker =
+									"Snapcompact would discard history at the frame limit. Trying the next compaction method.";
+								snapcompactResult = undefined;
+							}
 						}
 						if (snapcompactResult) {
 							const budget = this.#contextTokenBudget(effectiveSettings);

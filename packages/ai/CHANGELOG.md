@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Responses WebSockets can continue incrementally when streamed items finish out of order.
 - Claude no longer receives reasoning replayed as text, on any API. Other models' thinking, reasoning they wrote at the head of their visible text (`<think>…</think>`), and unsigned thinking the Anthropic encoder used to send as text are all left out. Claude's input classifier refused such requests (`reasoning_extraction`), and relays such as an OpenAI Responses gateway report that refusal only as a bare `content_filter`, which the session could not retry.
 - Leaked-thinking healing now depends on the model's class, not only on whether the endpoint is official. Claude and GPT output is never rescanned, on any host. Gemini only has its ```` ```thinking ```` fence healed. Before this, third-party gateways turned literal `<think>` / `</think>` strings in visible text (code, tool calls the model wrote out as text) into thinking blocks.
 - OpenAI-compatible relays serving Claude or Gemini now use the Anthropic or Google service-tier family instead of having none. A Gemini model behind a relay gets `flex`/`priority` sent as `service_tier`. A Claude model behind a relay gets no tier, because Anthropic rejects `service_tier` values other than auto/standard_only.

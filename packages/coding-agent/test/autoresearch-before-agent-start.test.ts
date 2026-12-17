@@ -1,108 +1,112 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { createAutoresearchExtension } from "@oh-my-pi/pi-coding-agent/autoresearch";
-import { closeAllAutoresearchStorages } from "@oh-my-pi/pi-coding-agent/autoresearch/storage";
-import type {
-	BeforeAgentStartEvent,
-	BeforeAgentStartEventResult,
-	ExtensionAPI,
-	ExtensionContext,
-	ExtensionHandler,
-	SessionStartEvent,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { describe, expect, it } from "bun:test";
+import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
+import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { createNoOpUIContext } from "../src/extensibility/extensions/noop-ui-context";
+import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { bareSessionOptions, noopContextActions, noopExtensionActions } from "./helpers/sdk-bare-session";
+import { quietWorkerSettings, useMockWorkspace } from "./helpers/Ucodingagen10";
 
-/** Registers the autoresearch extension against a stub API and starts its session in `cwd`. */
-async function startedHandler(cwd: string) {
-	const handlers: Record<string, ExtensionHandler<unknown, unknown>> = {};
-	const activeTools: string[] = [];
-	const noop = () => {};
-	createAutoresearchExtension({
-		appendEntry: noop,
-		exec: async () => ({ code: 0, stderr: "", stdout: "" }),
-		on: (event: string, handler: ExtensionHandler<unknown, unknown>) => {
-			handlers[event] = handler;
+const workspace = useMockWorkspace("omp-research-prompt-", "test/autoresearch-before-agent-start", { jobs: true });
+
+async function withRoot(restricted: boolean, run: (session: AgentSession) => Promise<void>) {
+	const cwd = workspace.join("home", "work");
+	const auth = createInMemoryAuthStorage();
+	auth.keys.setRuntime("mock", "test-key");
+	const model = createMockModel({
+		handler: () => {
+			throw new Error("Unexpected model request");
 		},
-		registerCommand: noop,
-		registerShortcut: noop,
-		registerTool: noop,
-		getActiveTools: () => [...activeTools],
-		setActiveTools: async (names: string[]) => {
-			activeTools.splice(0, activeTools.length, ...names);
-		},
-		sendUserMessage: noop,
-		sendMessage: noop,
-	} as unknown as ExtensionAPI);
-	const ctx = {
-		cwd,
-		hasUI: false,
-		hasPendingMessages: () => false,
-		sessionManager: {
-			getSessionId: () => "session-bas-test",
-			getBranch: () => [
-				{
-					type: "custom",
-					customType: "autoresearch-control",
-					id: "ctrl-1",
-					parentId: null,
-					timestamp: new Date(0).toISOString(),
-					data: { mode: "on", goal: "speed up the thing" },
-				},
-			],
-		},
-	} as unknown as ExtensionContext;
-	const sessionStart = handlers.session_start as ExtensionHandler<SessionStartEvent> | undefined;
-	const beforeAgentStart = handlers.before_agent_start as
-		| ExtensionHandler<BeforeAgentStartEvent, BeforeAgentStartEventResult>
-		| undefined;
-	if (!sessionStart || !beforeAgentStart)
-		throw new Error("autoresearch must register session_start and before_agent_start");
-	await sessionStart({ type: "session_start" } as SessionStartEvent, ctx);
-	return async (systemPrompt: string[] | undefined) => {
-		const event = { type: "before_agent_start", reason: "prompt", prompt: "kick off", systemPrompt };
-		const result = (await beforeAgentStart(event as BeforeAgentStartEvent, ctx)) as BeforeAgentStartEventResult;
-		return result.systemPrompt as string[];
-	};
+	});
+	try {
+		const { session } = await createAgentSession({
+			...bareSessionOptions(),
+			cwd,
+			agentDir: workspace.join("home", ".omp", "agent"),
+			sessionManager: SessionManager.create(cwd, workspace.join("artifacts")),
+			asyncJobManager: workspace.manager,
+			settings: quietWorkerSettings(),
+			modelRegistry: new ModelRegistry(auth),
+			model,
+			cacheWarming: "off",
+			rules: [],
+			hasUI: true,
+			toolNames: ["read", "task"],
+			restrictToolNames: restricted,
+		});
+		try {
+			await run(session);
+			expect(model.calls).toHaveLength(0);
+		} finally {
+			await session.dispose();
+		}
+	} finally {
+		auth.close();
+	}
 }
 
-describe("autoresearch before_agent_start handler", () => {
-	let dbDir: TempDir;
-	let cwdDir: TempDir;
-
-	beforeEach(() => {
-		dbDir = TempDir.createSync("pi-autoresearch-bas-test-");
-		process.env.OMP_AUTORESEARCH_DB_DIR = dbDir.path();
-		cwdDir = TempDir.createSync("pi-autoresearch-bas-cwd-");
-		const gitDir = `${cwdDir.path()}/.git`;
-		vi.spyOn(vcs, "git").mockReturnValue({ currentBranch: async () => "autoresearch/test" } as unknown as VcsGitRepo);
-		vi.spyOn(vcs, "gitInfo").mockReturnValue({
-			commonDir: gitDir,
-			gitDir,
-			gitEntryPath: gitDir,
-			headPath: `${gitDir}/HEAD`,
-			isReftable: false,
-			repoRoot: cwdDir.path(),
+describe("autoresearch before_agent_start", () => {
+	it("appends one coordinator block without flattening the upstream prompt, even when absent (#3665)", async () => {
+		await withRoot(false, async session => {
+			const runner = session.extensionRunner!;
+			runner.initialize(
+				{
+					...noopExtensionActions(),
+					getActiveTools: () => session.getEnabledToolNames(),
+					setActiveTools: names => session.setActiveToolsByName(names),
+				},
+				{
+					...noopContextActions(),
+					sessionModes: {
+						getState: () => ({
+							plan: { status: "inactive" },
+							vibe: { status: "inactive" },
+							precise: { status: "inactive" },
+							goal: { status: "inactive" },
+							loop: { status: "inactive" },
+						}),
+						set: async () => {
+							throw new Error("Research must not switch other modes");
+						},
+					},
+				},
+				undefined,
+				createNoOpUIContext(() => false),
+				"tui",
+			);
+			await runner.emit({ type: "session_start" });
+			const command = runner.getCommand("autoresearch")!;
+			// Older hosts can omit systemPrompt despite the current event type.
+			const render = async (blocks?: string[]) =>
+				(await runner.emitBeforeAgentStart("progress?", undefined, blocks as string[]))?.systemPrompt;
+			const upstream = ["cached base policy", "user-specific constraints"];
+			expect(await render(upstream)).toBeUndefined();
+			expect(session.getEnabledToolNames()).not.toContain("research_control");
+			const objective = "Explain the stripe artifacts without blurring fine lines";
+			await command.handler(objective, runner.createCommandContext());
+			expect(session.isResearchActive).toBe(true);
+			expect(session.getEnabledToolNames()).toContain("research_control");
+			const standalone = await render();
+			expect(standalone).toEqual([expect.stringContaining(objective)]);
+			expect(standalone![0]).toContain("research_control");
+			expect(standalone![0]).toContain("local://research/");
+			expect(await render(upstream)).toEqual(["cached base policy", "user-specific constraints", standalone![0]]);
+			expect(upstream).toEqual(["cached base policy", "user-specific constraints"]);
+			await command.handler("off", runner.createCommandContext());
+			expect(await render(upstream)).toBeUndefined();
+			expect(session.getEnabledToolNames()).not.toContain("research_control");
 		});
 	});
 
-	afterEach(() => {
-		delete process.env.OMP_AUTORESEARCH_DB_DIR;
-		closeAllAutoresearchStorages();
-		cwdDir.removeSync();
-		dbDir.removeSync();
-		vi.restoreAllMocks();
-	});
-
-	// #3665: an unset upstream system prompt crashed with `event.systemPrompt.join is not a function`.
-	it("renders the autoresearch block without an upstream system prompt (issue #3665)", async () => {
-		const blocks = await (await startedHandler(cwdDir.path()))(undefined);
-		expect(blocks).toHaveLength(1);
-		expect(blocks[0]).toContain("Autoresearch Mode");
-	});
-
-	it("joins upstream system prompt blocks into the rendered base prompt", async () => {
-		const [rendered] = await (await startedHandler(cwdDir.path()))(["alpha block", "beta block"]);
-		expect(rendered?.startsWith("alpha block\n\nbeta block")).toBe(true);
+	it("does not expose the command, control tool or coordinator to restricted sessions", async () => {
+		await withRoot(true, async session => {
+			expect(session.extensionRunner?.getCommand("autoresearch")).toBeUndefined();
+			expect(session.getAllToolNames()).not.toContain("research_control");
+			expect(
+				(await session.extensionRunner?.emitBeforeAgentStart("status", undefined, ["base"]))?.systemPrompt,
+			).toBeUndefined();
+		});
 	});
 });

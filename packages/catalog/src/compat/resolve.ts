@@ -793,6 +793,7 @@ function resolveOpenAIResponsesPolicy(
 		supportsVideoRead: undefined,
 		supportsReasoningSummary: !isXaiHost,
 		statefulResponses: undefined,
+		supportsWebsockets: undefined,
 		supportsTextVerbosity: undefined,
 		supportsAllTurnsReasoningContext: false,
 		supportsConfigurationUpdate: false,
@@ -929,6 +930,7 @@ function pickResponsesOnly(compat: ResolvedOpenAIResponsesCompat): ResponsesOnly
 		requiresReasoningOffJuiceInstruction: compat.requiresReasoningOffJuiceInstruction,
 		supportsReasoningSummary: compat.supportsReasoningSummary,
 		statefulResponses: compat.statefulResponses,
+		supportsWebsockets: compat.supportsWebsockets,
 		supportsTextVerbosity: compat.supportsTextVerbosity,
 		isVercelGatewayHost: compat.isVercelGatewayHost,
 	} satisfies ResponsesOnlyCompat;

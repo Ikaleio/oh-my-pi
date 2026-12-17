@@ -14,6 +14,7 @@ import {
 	LIVE_DELEGATION_MESSAGE_TYPE,
 	LIVE_ENDED_MESSAGE_TYPE,
 	type LiveDelegationDetails,
+	RESEARCH_FINDING_MESSAGE_TYPE,
 	type HookMessage,
 	type FileMentionMessage,
 	isUserInvokedSkillPrompt,
@@ -77,6 +78,7 @@ import type {
 	UserMessage,
 	VideoReferenceContent,
 } from "@oh-my-pi/pi-ai";
+import { createInitialAssistantMessage } from "@oh-my-pi/pi-ai/providers/assistant-stream";
 import { copyPerCallContextMessage, copySideRequestStart } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { isRecord, logger, prompt } from "@oh-my-pi/pi-utils";
 import { COLLAB_PROMPT_MESSAGE_TYPE, type RichText } from "@oh-my-pi/pi-wire";
@@ -1298,6 +1300,24 @@ function convertOne(m: AgentMessage, interruptedNext: boolean, obfuscator?: Secr
 		}
 		case "custom": {
 			if (m.excludeFromContext || !isCustomMessageContent(m.content)) return [];
+			if (
+				m.customType === RESEARCH_FINDING_MESSAGE_TYPE &&
+				m.display &&
+				m.attribution !== "user" &&
+				typeof m.content === "string"
+			) {
+				// Only the published text belongs to Main's history. The side request owns its usage
+				// and provider replay state; older remarks did not record the model identity.
+				const source = isRecord(m.details) ? m.details : {};
+				const reply = createInitialAssistantMessage(
+					typeof source.api === "string" ? source.api : "",
+					typeof source.provider === "string" ? source.provider : "",
+					typeof source.model === "string" ? source.model : "",
+				);
+				reply.timestamp = m.timestamp;
+				reply.content.push({ type: "text", text: m.content });
+				return [reply];
+			}
 			if (isSteeringUserMessage(m)) {
 				const converted = convertMessageToLlm(wrapSteeringUserMessage(m));
 				return converted ? [converted] : [];

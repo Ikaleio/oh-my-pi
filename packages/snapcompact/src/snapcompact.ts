@@ -55,8 +55,9 @@
  */
 
 import { type } from "@oh-my-pi/omptype";
-import type { Api, ImageContent, Message, Model, TextContent, UserContentBlock } from "@oh-my-pi/pi-ai";
+import type { Api, AssistantMessage, ImageContent, Message, Model, TextContent, UserContentBlock } from "@oh-my-pi/pi-ai";
 import { getProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
+import { classifyModel } from "@oh-my-pi/pi-catalog/identity";
 import { reachesBudgetedHost } from "@oh-my-pi/pi-ai/providers/anthropic-state";
 import { isCatalogEndpointUrl } from "@oh-my-pi/pi-catalog/compat/catalog-endpoint";
 import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
@@ -841,6 +842,8 @@ export interface SerializeOptions {
 	/** Print tool-result text in dim gray ink so archived conversation reads
 	 *  louder than archived tool noise. Defaults to `true`. */
 	dimToolResults?: boolean;
+	/** Omit provider-generated summaries while retaining full reasoning in mixed histories. */
+	omitReasoningSummaries?: boolean;
 	/** Serialize assistant reasoning as `¶think:` sections. Defaults to `true`.
 	 *  Callers archiving for a reader whose classifier refuses quoted reasoning
 	 *  ({@link readerIncludesThinking} `false`) set this `false`:
@@ -1006,6 +1009,15 @@ function stripDimMarkers(text: string): string {
 	return text.replace(DIM_MARKERS, "");
 }
 
+/** A mixed-model session can contain both provider summaries and full reasoning.
+ * Use the writer's identity even when a gateway routes every model through Responses. */
+function hasReasoningSummaries(message: AssistantMessage): boolean {
+	const id = message.upstreamModel ?? message.model;
+	if (!id) return false;
+	const identity = classifyModel(message.provider, id, { lenient: true });
+	return identity.class === "openai" || identity.class === "anthropic" || identity.class === "gemini";
+}
+
 export function serializeConversation(messages: Message[], options?: SerializeOptions): string {
 	const toolResultMaxChars = options?.toolResultMaxChars ?? TOOL_RESULT_MAX_CHARS;
 	const toolArgMaxChars = options?.toolArgMaxChars ?? TOOL_ARG_MAX_CHARS;
@@ -1085,7 +1097,7 @@ export function serializeConversation(messages: Message[], options?: SerializeOp
 					const text = stripDimMarkers(block.text);
 					if (text.trim()) pendingText.push(text);
 				} else if (block.type === "thinking") {
-					if (!includeThinking) continue;
+					if (!includeThinking || (options?.omitReasoningSummaries && hasReasoningSummaries(msg))) continue;
 					const thinking = stripDimMarkers(block.thinking);
 					if (thinking.trim()) pendingThinking.push(thinking);
 				} else if (block.type === "toolCall") {
@@ -2338,6 +2350,36 @@ const THINK_LABEL = "¶think:";
 /** A scope label opening a serialized section, at the start of a line in raw
  *  (`\n`) or normalized ({@link NEWLINE_GLYPH}) archive text. */
 const SECTION_START = new RegExp(`(?<=^|[\\n${NEWLINE_GLYPH}])(?=¶(?:user|think|ai|call):)`);
+
+/** Match whole turns in the archive, including consecutive turns whose shared
+ * speaker label was elided. A quotation in a tool result is not a user turn. */
+export function archivedDialogue(
+	archive: Archive | undefined,
+): (role: "user" | "assistant" | "coordination" | "intent", text: string) => boolean {
+	const source = archive?.text;
+	if (!source) return () => false;
+	const user: string[] = [];
+	const assistant: string[] = [];
+	for (const section of source.split(SECTION_START)) {
+		if (section.startsWith("¶user:")) {
+			// The provider inserts image descriptors next to the user's text.
+			user.push(section.slice("¶user:".length).replace(/ *<IMG id="\d+"[^>]*\/> */g, ""));
+		} else if (section.startsWith("¶ai:")) {
+			assistant.push(section.slice("¶ai:".length));
+		}
+	}
+	const scopes = {
+		user: NEWLINE_GLYPH + user.join(NEWLINE_GLYPH) + NEWLINE_GLYPH,
+		assistant: NEWLINE_GLYPH + assistant.join(NEWLINE_GLYPH) + NEWLINE_GLYPH,
+	};
+	return (role, text) => {
+		if (role === "coordination") return source.includes(`content=${normalize(JSON.stringify(text))}`);
+		const normalized = normalize(text);
+		if (!normalized) return false;
+		if (role === "intent") return source.includes(`//${normalized}${NEWLINE_GLYPH}`);
+		return scopes[role].includes(NEWLINE_GLYPH + normalized + NEWLINE_GLYPH);
+	};
+}
 
 const TRAILING_LINE_BREAKS = new RegExp(`[\\n${NEWLINE_GLYPH}]+$`);
 

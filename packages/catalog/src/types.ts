@@ -603,6 +603,8 @@ export interface OpenAICompat {
 	supportsReasoningSummary?: boolean;
 	/** Whether to chain OpenAI Responses turns using stored response ids. Unset uses the official-endpoint default; env and call options take precedence. */
 	statefulResponses?: boolean;
+	/** Whether this endpoint accepts standard Responses WebSockets. Unset uses the catalog capability. */
+	supportsWebsockets?: boolean;
 	/** Whether Responses requests may carry `text.verbosity`. Unset uses the official-endpoint default. */
 	supportsTextVerbosity?: boolean;
 	/**
@@ -1183,6 +1185,7 @@ export type ResolvedOpenAICompat = ResolvedOpenAISharedCompat &
 			| "supportsReasoningParams"
 			| "supportsReasoningSummary"
 			| "statefulResponses"
+			| "supportsWebsockets"
 			| "supportsTextVerbosity"
 			| "supportsSamplingParams"
 			| "samplingParameters"
@@ -1317,6 +1320,8 @@ export interface ResolvedOpenAIResponsesCompat extends ResolvedOpenAISharedCompa
 	supportsReasoningSummary: boolean;
 	/** Optional chaining override; unset falls back to officialEndpoint at request time. */
 	statefulResponses?: boolean;
+	/** Explicit transport capability for standard Responses gateways. */
+	supportsWebsockets?: boolean;
 	/** Optional `text.verbosity` override; unset falls back to officialEndpoint at request time. */
 	supportsTextVerbosity?: boolean;
 	/**
@@ -2021,7 +2026,7 @@ export interface Model<TApi extends Api = Api> {
 	 * the gateway predates that route.
 	 */
 	transport?: "pi-native";
-	/** Standard Responses is opt-in and catalog-gated; either model/request false vetoes true. Codex keeps its independent policy. */
+	/** Standard Responses requires endpoint support and opt-in. A model or request false vetoes true. */
 	preferWebsockets?: boolean;
 	/**
 	 * Codex discovery's `use_responses_lite` (codex-rs sends Responses Lite for these models).

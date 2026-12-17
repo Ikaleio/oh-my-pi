@@ -58,20 +58,17 @@ const REQUEST_ENVELOPE_BYTES = 64_000;
  * A computer result on a route that sends its metadata screenshot counts as
  * that one image, whatever its content holds ({@link sentScreenshotBytes}).
  */
-function countImages(context: Context, metadataWire: boolean): number {
+function countImages(message: Message, metadataWire: boolean): number {
+	if (message.role === "assistant") return 0;
+	if (sentScreenshotBytes(message, metadataWire) !== undefined) return 1;
+	if (!Array.isArray(message.content)) return 0;
 	let count = 0;
-	for (const message of context.messages) {
-		if (message.role === "assistant") continue;
-		if (sentScreenshotBytes(message, metadataWire) !== undefined) {
-			count++;
-			continue;
-		}
-		if (!Array.isArray(message.content)) continue;
-		for (const part of message.content) {
-			if (part.type === "image") count++;
-		}
-	}
+	for (const part of message.content) if (part.type === "image") count++;
 	return count;
+}
+
+function isArchive(message: Message): message is UserMessage & { historyRewriteAt: number } {
+	return message.role === "user" && message.historyRewriteAt !== undefined;
 }
 
 function inlineImageBytes(image: ImageContent, model: Model): number {
@@ -218,7 +215,7 @@ function clampToolResultMessage(message: ToolResultMessage, state: ImageBudgetSt
 }
 
 function clampImages(context: Context, state: ImageBudgetState): Context {
-	const messages = context.messages.map(message => {
+	const clamp = (message: Message): Message => {
 		if (state.kept?.has(message)) return message;
 		switch (message.role) {
 			case "user":
@@ -231,7 +228,15 @@ function clampImages(context: Context, state: ImageBudgetState): Context {
 				return message;
 		}
 		return message;
-	});
+	};
+	// Rewriting the first archive frame invalidates the entire cached prefix.
+	// Spend the eviction budget on the oldest live images before touching it.
+	const messages = context.messages.map(message => (isArchive(message) ? message : clamp(message)));
+	if (needsImageDrop(state)) {
+		for (let i = 0; i < messages.length && needsImageDrop(state); i++) {
+			if (isArchive(messages[i])) messages[i] = clamp(messages[i]);
+		}
+	}
 	return { ...context, messages };
 }
 
@@ -250,7 +255,7 @@ export function steppedExcess(excess: number, budget: number, stepPercent = DEFA
 }
 
 /**
- * Drops oldest transient image blocks so outgoing vision requests fit the active provider's image cap,
+ * Drops live images before archive frames so outgoing vision requests fit the active provider's image cap,
  * evicting in {@link steppedExcess} steps.
  *
  * {@link countImages} counts exactly the roles {@link clampImages} can drop, so the
@@ -261,20 +266,45 @@ export function clampProviderContextImages(
 	context: Context,
 	model: Model,
 	evictionStepPercent = DEFAULT_EVICTION_STEP_PERCENT,
+	maxFrames?: number,
 ): Context {
 	if (!model.input.includes("image")) return context;
 	const metadataWire = sendsComputerScreenshotMetadata(model);
-	const totalImages = countImages(context, metadataWire);
-	const budget = providerImageBudget(model);
-	if (totalImages <= budget) return context;
-	const remainingDrops = Math.min(totalImages, steppedExcess(totalImages - budget, budget, evictionStepPercent));
-	return clampImages(context, {
-		remainingDrops,
+	const limit = providerImageBudget(model);
+	let archive = 0;
+	let live = 0;
+	let newest = 0;
+	for (const message of context.messages) {
+		const count = countImages(message, metadataWire);
+		if (isArchive(message)) archive += count;
+		else if (count > 0) {
+			live += count;
+			newest = count;
+		}
+	}
+	const reserved =
+		archive > 0 && maxFrames !== undefined && maxFrames < limit ? Math.max(archive, maxFrames) : archive;
+	const room = Math.max(1, limit - reserved);
+	const excess = Math.max(0, live - room);
+	const protectedLive = maxFrames === undefined ? 0 : Math.min(newest, room);
+	const drops = Math.min(steppedExcess(excess, room, evictionStepPercent), live - protectedLive);
+	const archiveDrops = Math.max(0, archive + live - drops - limit);
+	if (drops + archiveDrops === 0) return context;
+	const state: ImageBudgetState = {
+		remainingDrops: drops,
 		inlineBytes: 0,
 		byteBudget: Number.POSITIVE_INFINITY,
 		model,
 		metadataWire,
-	});
+	};
+	const trimmed = drops ? clampImages(context, state) : context;
+	if (!archiveDrops) return trimmed;
+	// A model switch can bring a larger archive. Keep the newest live image.
+	state.remainingDrops = archiveDrops;
+	return {
+		...trimmed,
+		messages: trimmed.messages.map(message => (isArchive(message) ? clampUserMessage(message, state) : message)),
+	};
 }
 
 /**

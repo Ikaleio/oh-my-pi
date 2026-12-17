@@ -3554,6 +3554,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#todo.syncFromBranch();
 		this.#syncBranchRegistries();
 		this.#goalRuntime = new GoalRuntime({
+			isResearchActive: () => this.isResearchActive,
 			getState: () => this.#goalModeState,
 			setState: state => {
 				this.#goalModeState = state;
@@ -4500,6 +4501,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * transcript it belonged to is being replaced, so it closes without `agent_end`.
 	 */
 	#cancelOwnAsyncJobs(reason?: unknown): void {
+		this.#evalToolSession?.research?.detach();
 		if (this.#runActive) this.#closeRun();
 		this.#asyncJobManager?.tailCursors.forgetReader(this.#agentId ?? "");
 		if (!this.#agentId) return;
@@ -8208,6 +8210,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 	}
 
+	get isResearchActive(): boolean {
+		return this.#evalToolSession?.research?.active === true;
+	}
+
 	/**
 	 * True while a session identity or transcript transition is still applying or rolling back, or is
 	 * requested and waiting for an earlier one to finish.
@@ -8552,6 +8558,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	beginDispose(): void {
 		this.#independentMoveWriter.assertWritable();
+		this.#evalToolSession?.research?.detach();
 		this.#isDisposed = true;
 		this.#wakeInFlightDrainWaiters();
 		this.#wakeQueueDrainWaiters();
@@ -15425,6 +15432,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				this.#bash.finishSessionTransition(bashTransition, false);
 				return false;
 			}
+			this.#evalToolSession?.research?.detach();
 			this.#bash.markSessionTransition(bashTransition);
 			await this.#finishBashTransition(bashTransition, true);
 			// The fork clones the transcript and keeps this recovery state running
@@ -18511,6 +18519,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				this.sessionManager.branch(newLeafId);
 			}
 			this.#bash.markSessionTransition(bashTransition);
+			this.#evalToolSession?.research?.detach();
 			branchTransitioned = true;
 			this.#prunedTerminalFailure = undefined;
 		} finally {

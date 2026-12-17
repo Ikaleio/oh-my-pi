@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added `compat.supportsWebsockets` to override standard Responses WebSocket capability for custom endpoints.
 - Added `leakedReasoningIdioms(modelClass)`, which reports which reasoning markup a model class can leak into visible text (`none` for Claude/GPT, `fence` for Gemini, `all` otherwise).
 - Added the `supports-text-verbosity` compat axis (`supportsTextVerbosity`) for OpenAI Responses models.
 

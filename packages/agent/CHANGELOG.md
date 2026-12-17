@@ -100,6 +100,9 @@
 ### Fixed
 
 - Setting `Agent.pruneToolDescriptions` during a run applies to the next provider call, so a mid-run model switch sends that model's tool descriptions ([#21651](https://github.com/can1357/oh-my-pi/pull/21651) by [@akhosravian](https://github.com/akhosravian))
+### Fixed
+
+- Switching between model families behind one Responses gateway now rebuilds context instead of replaying incompatible native compaction items.
 
 ## [19.4.2] - 2026-12-03
 

@@ -8,7 +8,7 @@ import {
 	DEFAULT_COMPACTION_METHOD_ORDER,
 	DEFAULT_IDLE_COMPACTION_METHOD_ORDER,
 } from "./compaction/registry";
-import { SHAPE_VARIANT_NAMES } from "@oh-my-pi/snapcompact";
+import { MAX_FRAMES_DEFAULT, SHAPE_VARIANT_NAMES } from "@oh-my-pi/snapcompact";
 
 const EMPTY_STRING_ARRAY: string[] = [];
 const EMPTY_MODEL_COMPACTION_THRESHOLDS: Record<string, AgentCompactionThresholdOverride> = {};
@@ -462,6 +462,19 @@ export const cfgCompactionDropUseless = register({
 		label: "Elide Uneventful Results",
 		description:
 			"Prune tool results flagged contextually useless (no matches, timed-out waits) once consumed (cache-aware)",
+	},
+});
+
+/** An explicit frame limit also opts automatic compaction into falling back before losing history. */
+export const cfgSnapcompactMaxFrames = register({
+	id: "snapcompact.maxFrames",
+	type: "number",
+	default: MAX_FRAMES_DEFAULT,
+	validate: value => {
+		if (value === undefined) return;
+		if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_FRAMES_DEFAULT) {
+			throw new Error(`snapcompact.maxFrames must be an integer between 1 and ${MAX_FRAMES_DEFAULT}`);
+		}
 	},
 });
 

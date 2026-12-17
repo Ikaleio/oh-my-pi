@@ -80,6 +80,7 @@ import {
 	parseResponsesCompactionUsage,
 	type ResponsesCompactionUsage,
 	remoteCompactionPolicyModel,
+	remoteCompactionSource,
 } from "./compaction-v2-streaming";
 import contextWindowTruncatedOutputPrompt from "./prompts/context-window-truncated-output.md" with { type: "text" };
 
@@ -374,6 +375,7 @@ export type OpenAiRemoteCompactionItem = {
 
 export interface OpenAiRemoteCompactionPreserveData {
 	provider?: string;
+	modelClass?: string;
 	replacementHistory: Array<Record<string, unknown>>;
 	compactionItem: OpenAiRemoteCompactionItem;
 }
@@ -487,7 +489,12 @@ export function getPreservedOpenAiRemoteCompactionData(
 ): OpenAiRemoteCompactionPreserveData | undefined {
 	const candidate = preserveData?.[OPENAI_REMOTE_COMPACTION_PRESERVE_KEY];
 	if (!candidate || typeof candidate !== "object") return undefined;
-	const maybeData = candidate as { provider?: unknown; replacementHistory?: unknown; compactionItem?: unknown };
+	const maybeData = candidate as {
+		provider?: unknown;
+		modelClass?: unknown;
+		replacementHistory?: unknown;
+		compactionItem?: unknown;
+	};
 	if (!Array.isArray(maybeData.replacementHistory)) return undefined;
 	const maybeItem = maybeData.compactionItem;
 	if (!maybeItem || typeof maybeItem !== "object") return undefined;
@@ -500,6 +507,7 @@ export function getPreservedOpenAiRemoteCompactionData(
 	}
 	return {
 		provider: typeof maybeData.provider === "string" ? maybeData.provider : undefined,
+		modelClass: typeof maybeData.modelClass === "string" ? maybeData.modelClass : undefined,
 		replacementHistory: maybeData.replacementHistory as Array<Record<string, unknown>>,
 		compactionItem: compactionItem as unknown as OpenAiRemoteCompactionItem,
 	};
@@ -1287,7 +1295,12 @@ export async function requestOpenAiRemoteCompaction(
 		throw new Error("Remote compaction response missing compaction item");
 	}
 	const usage = parseResponsesCompactionUsage(data?.usage);
-	return { provider: model.provider, replacementHistory, compactionItem, ...(usage ? { usage } : {}) };
+	return {
+		...remoteCompactionSource(model),
+		replacementHistory,
+		compactionItem,
+		...(usage ? { usage } : {}),
+	};
 }
 
 /**

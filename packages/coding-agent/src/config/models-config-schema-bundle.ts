@@ -131,6 +131,7 @@ export const getModelsConfigSchemaBundle = once(() => {
 		"supportsReasoningParams?": "boolean",
 		"supportsReasoningSummary?": "boolean",
 		"statefulResponses?": "boolean",
+		"supportsWebsockets?": "boolean",
 		"supportsTextVerbosity?": "boolean",
 		"alwaysSendMaxTokens?": "boolean",
 		"strictResponsesPairing?": "boolean",

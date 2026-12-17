@@ -524,6 +524,7 @@ import { SessionSecrets } from "./secrets/session-secrets";
 import { cfgSecretsEnabled, isSecretsPasteEnabled, isSecretsScannerEnabled } from "./secrets/settings";
 import { SecretWireNumbers, SecretWireRequest } from "./secrets/wire-aliases";
 import {
+	cfgSnapcompactMaxFrames,
 	cfgSnapcompactModels,
 	cfgSnapcompactShape,
 	cfgSnapcompactSystemPrompt,
@@ -1056,6 +1057,8 @@ export interface CreateAgentSessionOptions {
 	 * and ambient custom tools remain disabled. Default: false.
 	 */
 	allowRestrictedCustomTools?: boolean;
+	/** @internal Keep an explicitly enabled peer channel for a restricted host agent. */
+	allowRestrictedIrc?: boolean;
 	/**
 	 * Admit tools registered by this restricted session's bound extensions
 	 * ({@link preloadedPreparedExtensions}), including same-name overrides of
@@ -3017,7 +3020,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			},
 			enableLsp,
 			lspReadOnly,
-			enableIrc: restrictToolNames ? false : options.enableIrc,
+			enableIrc: restrictToolNames ? options.allowRestrictedIrc === true && options.enableIrc === true : options.enableIrc,
 			/**
 			 * Frozen at the last system-prompt rebuild: a mid-session `/skillful`
 			 * toggle rides the next turn's notice, never the tool prefix. The
@@ -3508,7 +3511,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 
 			inlineExtensions.push(...(options.extensions ?? []));
 			inlineExtensions.push(...(options.topLevelExtensions ?? []));
-			inlineExtensions.push(createAutoresearchExtension);
+			if (!isSubagentSession) {
+				inlineExtensions.push(createAutoresearchExtension(toolSession, async () => {
+					if (session?.isSessionTransitioning) await session.waitForSessionTransition();
+				}));
+			}
 			// Discovered MCP tools register through their own extension; the file custom
 			// tools stay a separate per-cwd extension so a cwd change can swap them alone.
 			if (initialMcpManagerTools.length > 0) {
@@ -4313,9 +4320,6 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// `ExtensionToolWrapper` installed below is the only place the per-tool approval gate runs.
 		// A conditional runner means the approval system silently disappears for users with no
 		// extensions, contradicting non-yolo `tools.approvalMode` settings without feedback.
-		// (The builtin autoresearch extension is unconditionally loaded above, so this scenario
-		// is unreachable; unconditional runner construction keeps that invariant explicit and
-		// prevents future optional extensions from silently re-opening the hole.)
 		const extensionRunner: ExtensionRunner = new ExtensionRunner(
 			extensionsResult.extensions,
 			extensionsResult.runtime,
@@ -5453,7 +5457,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				// The archive was sized for the model active at the last context build; a model switch may have lowered the budget.
 				transformed = capArchiveFrameBytes(transformed, transformModel);
 				transformed = await snapcompactInline.transform(transformed, transformModel);
-				transformed = clampProviderContextImages(transformed, transformModel, cfgImagesEvictionStep.get(settings));
+				const maxFrames = cfgSnapcompactMaxFrames.isConfigured(settings) ? cfgSnapcompactMaxFrames.get(settings) : undefined;
+				const evictionStep = maxFrames !== undefined && !cfgImagesEvictionStep.isConfigured(settings)
+					? 50
+					: cfgImagesEvictionStep.get(settings);
+				transformed = clampProviderContextImages(transformed, transformModel, evictionStep, maxFrames);
 				transformed = await normalizeProviderContextImagesForModel(
 					transformed,
 					transformModel,

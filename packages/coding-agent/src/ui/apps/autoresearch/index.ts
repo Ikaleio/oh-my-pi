@@ -1,2 +1,2 @@
 export * from "./dashboard";
-export * from "./model";
+export { type AutoresearchDashboardRuntime, shouldShowDashboard } from "./model";

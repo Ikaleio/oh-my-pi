@@ -12,6 +12,9 @@ import type { AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agen
 import type { TaskToolDetails } from "./task-details";
 import { TextTap } from "../job-widgets/text-tap";
 import { TOOLS_SOURCE_ID } from "../job-widgets/types";
+import type { ToolSession } from "../tools";
+import { Semaphore } from "./parallel";
+import { cfgTaskMaxConcurrency } from "./settings";
 import { TOOLS_SOURCE_LABEL } from "./widget-inputs";
 
 /** Wall-clock stamps a spawn reports to the executor: call time and permit time. */
@@ -24,6 +27,29 @@ export interface SpawnLaunchTiming {
 export interface SpawnPermit {
 	acquire(signal: AbortSignal): Promise<void>;
 	release(): void;
+}
+
+const taskSpawnPermits = new WeakMap<ToolSession, SpawnPermit>();
+
+/** Task calls and host-dispatched children share one queue per tool session. */
+export function taskSpawnPermit(session: ToolSession): SpawnPermit {
+	const existing = taskSpawnPermits.get(session);
+	if (existing) return existing;
+
+	// Resize in place on both paths so live settings changes also reach parked waiters.
+	let semaphore: Semaphore | undefined;
+	const current = (): Semaphore => {
+		const max = cfgTaskMaxConcurrency.get(session.settings);
+		if (semaphore) semaphore.resize(max);
+		else semaphore = new Semaphore(max);
+		return semaphore;
+	};
+	const permit: SpawnPermit = {
+		acquire: signal => current().acquire(signal),
+		release: () => current().release(),
+	};
+	taskSpawnPermits.set(session, permit);
+	return permit;
 }
 
 /** Everything the run body needs from its `SpawnRun`. */

@@ -171,6 +171,8 @@ export interface FileChangeReport {
 
 /** Session context for tool factories */
 export interface ToolSession {
+	/** Root-owned; never surfaced in extension contexts. */
+	research?: { readonly active: boolean; detach(): void };
 	/** Current working directory */
 	cwd: string;
 	/** Child checkout selected for this cwd at the last system-prompt build. Never starts discovery. */
@@ -352,6 +354,7 @@ export interface ToolSession {
 				SessionManager,
 				| "getSessionId"
 				| "getLeafId"
+				| "getEntry"
 				| "appendModelUsage"
 				| "getArtifactsDir"
 				| "getSessionStorageDirs"

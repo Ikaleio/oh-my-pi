@@ -1301,7 +1301,7 @@ const streamOpenAIResponsesOnce = (
 			if (premiumRequestsTotal !== undefined) output.usage.premiumRequests = premiumRequestsTotal;
 			stream.push({ type: "start", partial: output });
 
-			const nativeOutputItems: Array<Record<string, unknown>> = [];
+			const finishedItems: { index: number; item: Record<string, unknown> }[] = [];
 			let transientStreamRetryAttempt = 0;
 			while (true) {
 				let sawReplayUnsafeOutput = false;
@@ -1312,7 +1312,7 @@ const streamOpenAIResponsesOnce = (
 					for (const event of attemptStream.queue) stream.push(event);
 					attemptStream.queue.length = 0;
 				};
-				nativeOutputItems.length = 0;
+				finishedItems.length = 0;
 				const timedOpenaiStream = useWebSocket ? openaiStream : timeResponsesStream(openaiStream);
 				const observedOpenaiStream = (async function* (): AsyncGenerator<ResponseStreamEvent> {
 					for await (const event of timedOpenaiStream) {
@@ -1333,9 +1333,9 @@ const streamOpenAIResponsesOnce = (
 					onFirstToken: () => {
 						if (!firstTokenTime) firstTokenTime = performance.now();
 					},
-					onOutputItemDone: item => {
+					onOutputItemDone: (item, index) => {
 						// The processor hands over a private clone; no second deep copy needed.
-						nativeOutputItems.push(item as unknown as Record<string, unknown>);
+						finishedItems.push({ index, item: item as unknown as Record<string, unknown> });
 					},
 					onCompleted,
 					requestServiceTier: options?.serviceTier,
@@ -1384,11 +1384,11 @@ const streamOpenAIResponsesOnce = (
 						const hasVisibleOutput = output.content.some(block =>
 							block.type === "thinking" ? false : block.type === "text" ? block.text.trim().length > 0 : true,
 						);
-						const hasNonReasoningOutputItem = nativeOutputItems.some(
-							item => item.type !== "reasoning" && item.type !== "thinking",
+						const hasNonReasoningOutputItem = finishedItems.some(
+							({ item }) => item.type !== "reasoning" && item.type !== "thinking",
 						);
-						const hasReasoningOutputItem = nativeOutputItems.some(
-							item => item.type === "reasoning" || item.type === "thinking",
+						const hasReasoningOutputItem = finishedItems.some(
+							({ item }) => item.type === "reasoning" || item.type === "thinking",
 						);
 						if (
 							!hasVisibleOutput &&
@@ -1463,12 +1463,12 @@ const streamOpenAIResponsesOnce = (
 							// The replay re-emits every output item, including any reasoning
 							// item that already hit `output_item.done` before the drop; keep a
 							// copy and start empty so no id is recorded twice for chaining.
-							const deadNativeItems = [...nativeOutputItems];
+							const deadNativeItems = [...finishedItems];
 							const deadQueueLength = attemptStream.queue.length;
 							let resumedSawTerminal = false;
 							try {
 								output.content.length = 0;
-								nativeOutputItems.length = 0;
+								finishedItems.length = 0;
 								output.stopReason = "stop";
 								output.stopDetails = undefined;
 								await processResponsesStream(
@@ -1506,8 +1506,8 @@ const streamOpenAIResponsesOnce = (
 								output.upstreamModel = deadUpstreamModel;
 								output.upstreamProvider = deadUpstreamProvider;
 								output.stopDetails = deadStopDetails;
-								nativeOutputItems.length = 0;
-								nativeOutputItems.push(...deadNativeItems);
+								finishedItems.length = 0;
+								finishedItems.push(...deadNativeItems);
 								attemptStream.queue.length = deadQueueLength;
 								if (abortTracker.wasCallerAbort()) throw new AIError.AbortError();
 								const adoptLocalAbort = abortTracker.getLocalAbortReason();
@@ -1553,7 +1553,7 @@ const streamOpenAIResponsesOnce = (
 					output.duration = undefined;
 					output.ttft = undefined;
 					firstTokenTime = undefined;
-					nativeOutputItems.length = 0;
+					finishedItems.length = 0;
 
 					if (!encryptedReasoningRetry) {
 						notifyProviderRetry(options, model, {
@@ -1573,6 +1573,9 @@ const streamOpenAIResponsesOnce = (
 				}
 			}
 
+			// Items may finish out of order. Replay the terminal response's order so
+			// the socket can recognize its own prefix on the next turn.
+			const nativeOutputItems = finishedItems.sort((a, b) => a.index - b.index).map(({ item }) => item);
 			const historyPayload = createOpenAIResponsesHistoryPayload(model.provider, nativeOutputItems);
 			// Persisted with the turn so later requests, even after a restart, omit the refused blobs.
 			if (attemptContext.dropEncryptedReasoning) {

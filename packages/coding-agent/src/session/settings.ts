@@ -1320,7 +1320,8 @@ export const cfgProvidersOpenaiResponsesWebsockets = register({
 		tab: "providers",
 		group: "Protocol",
 		label: "OpenAI Responses WebSockets",
-		description: "Opt in for catalog-supported standard Responses models; model or request false disables it",
+		description:
+			"Use WebSockets for supported Responses endpoints, including gateways with compat.supportsWebsockets enabled",
 	},
 });
 

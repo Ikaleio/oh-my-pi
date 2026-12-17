@@ -1,417 +1,475 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { createAutoresearchExtension } from "@oh-my-pi/pi-coding-agent/autoresearch";
 import {
-	buildExperimentState,
-	computeConfidence,
-	findBestKeptMetric,
-	reconstructControlState,
-} from "@oh-my-pi/pi-coding-agent/autoresearch/state";
-import {
-	AutoresearchStorage,
-	closeAllAutoresearchStorages,
-	type OpenSessionParams,
-} from "@oh-my-pi/pi-coding-agent/autoresearch/storage";
-import type { ExperimentResult } from "@oh-my-pi/pi-coding-agent/autoresearch/tool-details";
-import { findBaselineMetric, findBaselineRunNumber } from "@oh-my-pi/pi-coding-agent/autoresearch/results-data";
-import type {
-	ExtensionAPI,
-	ExtensionCommandContext,
-	RegisteredCommand,
+	type ExtensionActions,
+	type ExtensionCommandContext,
+	loadExtensionFromFactory,
+	type SessionEvent,
+	type SessionModeState,
 } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import type { VcsGitRepo, VcsGitRepoInfo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+import { address, replayResearch, type ResearchEvent } from "../src/autoresearch/journal";
+import { ExtensionRuntime } from "../src/extensibility/extensions/loader";
+import { createNoOpUIContext } from "../src/extensibility/extensions/noop-ui-context";
+import { noopContextActions, noopExtensionActions } from "./helpers/sdk-bare-session";
+import { quietWorkerSettings, useMockWorkspace } from "./helpers/Ucodingagen10";
 
-afterEach(() => {
-	vi.restoreAllMocks();
-});
+const workspace = useMockWorkspace("omp-research-state-", "test/autoresearch-state", { jobs: true });
+const unavailable = "Research action unavailable in current state.";
+const cwd = () => workspace.join("home", "work");
+const saved = () => SessionManager.create(cwd(), workspace.join("artifacts"));
+const reopen = (file: string) => SessionManager.open(file, undefined, undefined, { throwIfMissing: true });
 
-function makeTempDir(): TempDir {
-	return TempDir.createSync("pi-autoresearch-test-");
-}
-
-function runs(metrics: number[], overrides: Record<number, Partial<ExperimentResult>> = {}): ExperimentResult[] {
-	return metrics.map((metric, i) => ({
-		runNumber: i + 1,
-		commit: "",
-		metric,
-		metrics: {},
-		status: "keep",
-		description: "",
-		timestamp: 0,
-		segment: 0,
-		confidence: null,
-		modifiedPaths: [],
-		scopeDeviations: [],
-		justification: null,
-		flagged: false,
-		flaggedReason: null,
-		...overrides[i],
-	}));
-}
-
-describe("autoresearch state math", () => {
-	it("uses the first unflagged kept run per segment as its baseline", () => {
-		const results = runs([70, 100, 80, 50], { 0: { flagged: true }, 3: { segment: 1 } });
-		expect(findBaselineMetric(results, 0)).toBe(100);
-		expect(findBaselineRunNumber(results, 0)).toBe(2);
-		expect(findBaselineMetric(results, 1)).toBe(50);
-	});
-
-	it("selects the best unflagged result in either direction", () => {
-		const results = runs([100, 60, 80], { 1: { flagged: true } });
-		expect(findBestKeptMetric(results, 0, "lower")).toBe(80);
-		expect(findBestKeptMetric(results, 0, "higher")).toBe(100);
-	});
-
-	it.each([
-		[[10, 12], "too few runs"],
-		[[10, 10, 10], "no variation"],
-	] as const)("has no confidence for %j (%s)", metrics =>
-		expect(computeConfidence(runs([...metrics]), 0, "lower")).toBeNull(),
-	);
-
-	it("excludes flagged runs from the noise floor", () => {
-		const metrics = [100, 99, 98, 90];
-		expect(computeConfidence(runs(metrics, { 1: { flagged: true } }), 0, "lower")).toBe(
-			computeConfidence(runs([100, 98, 90]), 0, "lower"),
-		);
-		expect(computeConfidence(runs(metrics), 0, "lower")).not.toBe(computeConfidence(runs([100, 98, 90]), 0, "lower"));
-	});
-});
-
-describe("AutoresearchStorage round-trip", () => {
-	let dbDir: TempDir;
-
-	beforeEach(() => {
-		dbDir = makeTempDir();
-	});
-
-	afterEach(async () => {
-		await Bun.sleep(0);
-		await dbDir.remove().catch(() => {});
-	});
-
-	function openStorage(): AutoresearchStorage {
-		return new AutoresearchStorage(dbDir.join("test.db"), dbDir.path());
-	}
-
-	function openSession(storage: AutoresearchStorage, overrides: Partial<OpenSessionParams> = {}) {
-		return storage.openSession({
-			name: "speed",
-			goal: null,
-			primaryMetric: "runtime_ms",
-			metricUnit: "ms",
-			direction: "lower",
-			preferredCommand: null,
-			branch: null,
-			baselineCommit: null,
-			maxIterations: null,
-			scopePaths: [],
-			offLimits: [],
-			constraints: [],
-			secondaryMetrics: [],
-			...overrides,
-		});
-	}
-
-	function insertRun(storage: AutoresearchStorage, sessionId: number, startedAt = 1) {
-		return storage.insertRun({
-			sessionId,
-			segment: 0,
-			command: "bun bench",
-			logPath: `/tmp/run-${startedAt}.log`,
-			preRunDirtyPaths: [],
-			startedAt,
-		});
-	}
-
-	it("persists sessions and exposes the active session", () => {
-		const storage = openStorage();
-		expect(storage.getActiveSession()).toBeNull();
-		const session = openSession(storage, {
-			goal: "make it fast",
-			preferredCommand: "bun run bench",
-			branch: "autoresearch/speed-20260501",
-			baselineCommit: "abc1234",
-			maxIterations: 25,
-			scopePaths: ["src"],
-			offLimits: ["test"],
-			constraints: ["no api break"],
-			secondaryMetrics: ["memory_mb"],
-		});
-		const active = storage.getActiveSession();
-		expect(active?.id).toBe(session.id);
-		expect(active?.name).toBe("speed");
-		expect(active?.scopePaths).toEqual(["src"]);
-		expect(active?.offLimits).toEqual(["test"]);
-		expect(active?.secondaryMetrics).toEqual(["memory_mb"]);
-		storage.close();
-	});
-
-	it("inserts a run, marks it completed, then logs and flags it", () => {
-		const storage = openStorage();
-		const session = openSession(storage);
-		const inserted = insertRun(storage, session.id, 1000);
-		expect(inserted.status).toBeNull();
-		expect(storage.getPendingRun(session.id)?.id).toBe(inserted.id);
-
-		const completed = storage.markRunCompleted({
-			runId: inserted.id,
-			completedAt: 5000,
-			durationMs: 4000,
-			exitCode: 0,
-			timedOut: false,
-			parsedPrimary: 42,
-			parsedMetrics: { runtime_ms: 42, memory_mb: 12 },
-			parsedAsi: { hypothesis: "first try" },
-		});
-		expect(completed.parsedPrimary).toBe(42);
-		expect(completed.parsedMetrics).toEqual({ runtime_ms: 42, memory_mb: 12 });
-		expect(completed.parsedAsi).toEqual({ hypothesis: "first try" });
-
-		const logged = storage.markRunLogged({
-			runId: inserted.id,
-			status: "keep",
-			description: "baseline",
-			metric: 42,
-			metrics: { memory_mb: 12 },
-			asi: { hypothesis: "first try", learning: "ok" },
-			commitHash: "cafef00d",
-			confidence: null,
-			modifiedPaths: ["src/foo.ts"],
-			scopeDeviations: [],
-			justification: null,
-			loggedAt: 6000,
-		});
-		expect(logged.status).toBe("keep");
-		expect(logged.metric).toBe(42);
-		expect(logged.modifiedPaths).toEqual(["src/foo.ts"]);
-		expect(storage.getPendingRun(session.id)).toBeNull();
-
-		const flagged = storage.flagRun(inserted.id, "reward-hacked");
-		expect(flagged.flagged).toBe(true);
-		expect(flagged.flaggedReason).toBe("reward-hacked");
-		storage.close();
-	});
-
-	it("bumps segment on the active session", () => {
-		const storage = openStorage();
-		const session = openSession(storage);
-		expect(session.currentSegment).toBe(0);
-		expect(storage.bumpSegment(session.id).currentSegment).toBe(1);
-		expect(storage.bumpSegment(session.id).currentSegment).toBe(2);
-		storage.close();
-	});
-
-	it("abandonPendingRuns marks pending rows abandoned and returns the count", () => {
-		const storage = openStorage();
-		const session = openSession(storage);
-		const a = insertRun(storage, session.id);
-		const b = insertRun(storage, session.id, 2);
-		expect(storage.abandonPendingRuns(session.id)).toBe(2);
-		expect(storage.getPendingRun(session.id)).toBeNull();
-		expect(storage.getRunById(a.id)?.abandonedAt).not.toBeNull();
-		expect(storage.getRunById(b.id)?.abandonedAt).not.toBeNull();
-		// Idempotent — running again finds nothing pending
-		expect(storage.abandonPendingRuns(session.id)).toBe(0);
-		storage.close();
-	});
-
-	it("buildExperimentState rebuilds the dashboard view from DB rows", () => {
-		const storage = openStorage();
-		const session = openSession(storage, {
-			goal: "fast",
-			preferredCommand: "bun bench",
-			branch: "autoresearch/foo",
-			baselineCommit: "deadbeef",
-			scopePaths: ["src"],
-			secondaryMetrics: ["memory_mb"],
-		});
-		const run = insertRun(storage, session.id);
-		storage.markRunCompleted({
-			runId: run.id,
-			completedAt: 100,
-			durationMs: 99,
-			exitCode: 0,
-			timedOut: false,
-			parsedPrimary: 50,
-			parsedMetrics: { runtime_ms: 50, memory_mb: 5 },
-			parsedAsi: null,
-		});
-		storage.markRunLogged({
-			runId: run.id,
-			status: "keep",
-			description: "baseline",
-			metric: 50,
-			metrics: { memory_mb: 5 },
-			asi: null,
-			commitHash: "abc",
-			confidence: null,
-			modifiedPaths: [],
-			scopeDeviations: [],
-			justification: null,
-			loggedAt: 200,
-		});
-
-		const refreshedSession = storage.getActiveSession();
-		expect(refreshedSession).not.toBeNull();
-		const state = buildExperimentState(refreshedSession!, storage.listLoggedRuns(session.id));
-		expect(state.results).toHaveLength(1);
-		expect(state.bestMetric).toBe(50);
-		expect(state.metricName).toBe("runtime_ms");
-		expect(state.notes).toBe("");
-		expect(state.branch).toBe("autoresearch/foo");
-		expect(state.baselineCommit).toBe("deadbeef");
-		expect(state.scopePaths).toEqual(["src"]);
-		storage.close();
-	});
-
-	it("storage round-trip preserves notes updates", () => {
-		const storage = openStorage();
-		const session = openSession(storage);
-		storage.updateSession(session.id, { notes: "## Plan\n- step 1\n" });
-		expect(storage.getSessionById(session.id)?.notes).toBe("## Plan\n- step 1\n");
-		storage.close();
-	});
-});
-
-describe("autoresearch control state", () => {
-	it("treats the most recent control entry as authoritative", () => {
-		const result = reconstructControlState([
-			{ type: "custom", customType: "autoresearch-control", data: { mode: "on", goal: "x" } } as never,
-			{ type: "custom", customType: "autoresearch-control", data: { mode: "off" } } as never,
-		]);
-		expect(result.autoresearchMode).toBe(false);
-		expect(result.lastMode).toBe("off");
-	});
-
-	it("clears the goal when the latest mode is `clear`", () => {
-		const result = reconstructControlState([
-			{ type: "custom", customType: "autoresearch-control", data: { mode: "on", goal: "x" } } as never,
-			{ type: "custom", customType: "autoresearch-control", data: { mode: "clear" } } as never,
-		]);
-		expect(result.goal).toBeNull();
-		expect(result.lastMode).toBe("clear");
-	});
-});
-
-function commandHarness(cwd: string, dirty = false) {
-	let branch = "main";
-	const sentMessages: string[] = [];
-	const notifications: Array<{ message: string; type?: string }> = [];
-	const widgetUpdates: string[] = [];
-	const handlers = new Set<string>();
-	const commands = new Map<string, RegisteredCommand["handler"]>();
-	const shortcuts = new Map<string, (ctx: ExtensionCommandContext) => Promise<void> | void>();
-	const noop = () => {};
-
-	const repoInfo: VcsGitRepoInfo = {
-		commonDir: `${cwd}/.git`,
-		gitDir: `${cwd}/.git`,
-		gitEntryPath: `${cwd}/.git`,
-		headPath: `${cwd}/.git/HEAD`,
-		isReftable: false,
-		repoRoot: cwd,
-	};
-	const repository = {
-		checkoutNewBranch: async (name: string) => {
-			branch = name;
-		},
-		currentBranch: async () => branch,
-		info: () => repoInfo,
-		prefixOf: () => "",
-		refExists: async (ref: string) => ref === `refs/heads/${branch}`,
-		statusPorcelain: async () => (dirty ? " M src/foo.ts\0" : ""),
-	} as unknown as VcsGitRepo;
-	vi.spyOn(vcs, "git").mockReturnValue(repository);
-	vi.spyOn(vcs, "requireGit").mockReturnValue(repository);
-	vi.spyOn(vcs, "gitInfo").mockReturnValue(repoInfo);
-	vi.spyOn(vcs, "isPureJj").mockReturnValue(false);
-
-	createAutoresearchExtension({
-		appendEntry: noop,
-		on: (event: string) => handlers.add(event),
-		registerCommand: (name: string, command: RegisteredCommand) => commands.set(name, command.handler),
-		registerShortcut: (
-			key: string,
-			{ handler }: { handler: (ctx: ExtensionCommandContext) => Promise<void> | void },
-		) => shortcuts.set(key, handler),
-		registerTool: noop,
-		getActiveTools: () => [],
-		setActiveTools: async () => {},
-		sendUserMessage: (content: string) => sentMessages.push(content),
-	} as unknown as ExtensionAPI);
-	const ctx = {
-		cwd,
+/** Real extension and persisted journal. Hold the dispatch barrier so control tests never start a model. */
+async function research(journal = saved()) {
+	const settled = Promise.withResolvers<void>();
+	const requests: string[] = [];
+	const notices: string[] = [];
+	const tools = ["read", "task"];
+	const session: ToolSession = {
+		cwd: journal.getCwd(),
 		hasUI: true,
-		sessionManager: { getSessionId: () => "session-1" },
-		ui: {
-			notify: (message: string, type?: string) => notifications.push({ message, type }),
-			setWidget: (key: string) => widgetUpdates.push(key),
+		settings: quietWorkerSettings(),
+		sessionManager: journal,
+		asyncJobManager: workspace.manager,
+		getSessionFile: () => journal.getSessionFile() ?? null,
+		getSessionId: () => journal.getSessionId(),
+		getArtifactsDir: () => journal.getArtifactsDir(),
+		getAgentId: () => "Main",
+		getSessionSpawns: () => "*",
+		isToolActive: name => tools.includes(name),
+	};
+	const actions: ExtensionActions = {
+		...noopExtensionActions(),
+		getActiveTools: () => [...tools],
+		setActiveTools: async names => {
+			tools.splice(0, tools.length, ...names);
 		},
+		sendUserMessage: async content => {
+			if (typeof content !== "string") throw new Error("Expected a text briefing");
+			requests.push(content);
+		},
+	};
+	const extension = await loadExtensionFromFactory(
+		createAutoresearchExtension(session, () => settled.promise),
+		session.cwd,
+		new EventBus(),
+		Object.assign(new ExtensionRuntime(), actions),
+	);
+	const modes: SessionModeState = {
+		plan: { status: "inactive" },
+		vibe: { status: "inactive" },
+		precise: { status: "inactive" },
+		goal: { status: "inactive" },
+		loop: { status: "inactive" },
+	};
+	const ui = createNoOpUIContext(() => false);
+	let visible = false;
+	let sheets = 0;
+	ui.notify = message => {
+		notices.push(message);
+	};
+	ui.setWidget = (key, content) => {
+		if (key === "autoresearch") visible = content !== undefined;
+	};
+	ui.custom = async () => {
+		sheets++;
+		return undefined as never;
+	};
+	const ctx = {
+		...noopContextActions(),
+		ui,
+		cwd: session.cwd,
+		mode: "tui",
+		hasUI: true,
+		sessionManager: journal,
+		agent: { kind: "main", id: "Main", name: "main", depth: 0 },
+		sessionModes: { getState: () => modes },
 	} as unknown as ExtensionCommandContext;
+	async function emit(event: SessionEvent) {
+		for (const handler of extension.handlers.get(event.type) ?? []) await handler(event, ctx);
+	}
+	const command = extension.commands.get("autoresearch")!;
+	const tool = extension.tools.get("research_control")!.definition;
+	await emit({ type: "session_start" });
 	return {
-		invoke: (args = "") => commands.get("autoresearch")!(args, ctx),
-		toggle: () => shortcuts.get("ctrl+x")!(ctx),
-		branch: () => branch,
-		sentMessages,
-		notifications,
-		widgetUpdates,
-		handlers,
+		journal,
+		session,
+		command,
+		modes,
+		tools,
+		requests,
+		notices,
+		emit,
+		get visible() {
+			return visible;
+		},
+		get sheets() {
+			return sheets;
+		},
+		get project() {
+			return replayResearch(journal.getBranch());
+		},
+		invoke: (args = "", overrides?: Partial<ExtensionCommandContext>) =>
+			command.handler(args, { ...ctx, ...overrides }),
+		control(action: "handoff" | "hint" | "revise" | "stop", text?: string, caller = ctx.agent) {
+			return tool.execute("control", { action, text }, undefined, undefined, { ...ctx, agent: caller });
+		},
+		async [Symbol.asyncDispose]() {
+			await emit({ type: "session_shutdown" });
+			settled.resolve();
+			await journal.close();
+		},
 	};
 }
 
-describe("autoresearch slash command", () => {
-	let dbDir: TempDir;
-	beforeEach(() => {
-		dbDir = TempDir.createSync("pi-autoresearch-cmd-");
-		process.env.OMP_AUTORESEARCH_DB_DIR = dbDir.path();
-	});
-	afterEach(() => {
-		delete process.env.OMP_AUTORESEARCH_DB_DIR;
-		closeAllAutoresearchStorages();
-		dbDir.removeSync();
+describe("autoresearch commands and Main control", () => {
+	it("keeps an idle invocation inert and admits only a terminal Main with session modes", async () => {
+		await using h = await research();
+		await h.invoke();
+		expect(h.notices.pop()).toContain("Usage: /autoresearch");
+		expect(
+			h.command
+				.getArgumentCompletions?.("")
+				?.map(item => item.value)
+				.sort(),
+		).toEqual(["clear", "off", "resume"]);
+		const invalid: Partial<ExtensionCommandContext>[] = [
+			{ mode: "print" },
+			{ mode: "rpc" },
+			{ mode: "json" },
+			{ hasUI: false },
+			{ sessionModes: undefined },
+			{ agent: { kind: "sub", id: "Child", name: "task", depth: 1 } },
+		];
+		for (const context of invalid) {
+			await expect(h.invoke("a question", context)).rejects.toThrow(
+				"Autoresearch requires an interactive OMP session.",
+			);
+		}
+		await h.invoke("off");
+		expect(h.visible).toBe(false);
+		expect(h.tools).toEqual(["read", "task"]);
+		expect(h.requests).toEqual([]);
+		expect(h.journal.getLeafId()).toBeNull();
 	});
 
-	it("activates a bare command without prompting and lets Ctrl+X redraw before the first result", async () => {
-		using dir = makeTempDir();
-		const host = commandHarness(dir.path());
-		await host.toggle();
-		expect(host.notifications).toEqual([]);
-		expect(host.widgetUpdates).toEqual([]);
-		await host.invoke();
-		expect(host.sentMessages).toEqual([]);
-		expect(host.notifications).toContainEqual({
-			type: "info",
-			message: expect.stringContaining("Autoresearch enabled"),
+	it("refuses unsaved sessions, disabled task, missing job management or missing ownership", async () => {
+		await using unsaved = await research(SessionManager.inMemory(cwd()));
+		await unsaved.invoke("a question");
+		expect(unsaved.notices.pop()).toBe("Autoresearch requires a saved session.");
+		expect(unsaved.project).toBeUndefined();
+		await using h = await research();
+		h.tools.pop();
+		await h.invoke("no task");
+		expect(h.notices.pop()).toBe("Autoresearch requires task support.");
+		h.tools.push("task");
+		h.session.asyncJobManager = undefined;
+		await h.invoke("no jobs");
+		expect(h.notices.pop()).toBe("Autoresearch requires task support.");
+		h.session.asyncJobManager = workspace.manager;
+		h.session.getAgentId = () => null;
+		await h.invoke("no owner");
+		expect(h.notices.pop()).toBe("Autoresearch requires task support.");
+		expect(h.requests).toEqual([]);
+		expect(h.project).toBeUndefined();
+	});
+
+	it("checks competing modes on start and again on resume without displacing them", async () => {
+		await using h = await research();
+		for (const name of ["plan", "vibe", "goal", "loop"] as const) {
+			h.modes[name].status = "active";
+			await h.invoke("new project");
+			expect(h.notices.pop()).toBe(`Exit ${name} mode first.`);
+			expect(h.modes[name].status).toBe("active");
+			h.modes[name].status = "inactive";
+		}
+		expect(h.project).toBeUndefined();
+		await h.invoke("first project");
+		await h.invoke("off");
+		const paused = h.journal.getLeafId();
+		for (const name of ["goal", "loop"] as const) {
+			h.modes[name].status = "paused";
+			await h.invoke("resume");
+			expect(h.notices.pop()).toBe(`Exit ${name} mode first.`);
+			h.modes[name].status = "inactive";
+		}
+		expect(h.journal.getLeafId()).toBe(paused);
+		const resuming = h.invoke("resume");
+		h.modes.plan.status = "active";
+		await resuming;
+		expect(h.notices.pop()).toBe("Exit plan mode first.");
+		expect(h.tools).not.toContain("research_control");
+		expect(h.requests).toHaveLength(1);
+		expect(h.session.research?.active).toBe(false);
+	});
+
+	it("reserves the project before awaiting startup, records one handoff and keeps hints distinct from revisions", async () => {
+		await using h = await research();
+		const original = "/check  a stripe\nwithout erasing fine lines";
+		const opening = h.invoke(original);
+		await h.invoke("do not replace it");
+		await opening;
+		expect(h.notices.pop()).toContain("/autoresearch resume");
+		expect(h.requests).toEqual([expect.stringContaining(original)]);
+		expect(h.requests[0]).not.toStartWith("/");
+		expect(h.tools).toEqual(["read", "task", "research_control"]);
+		await h.invoke();
+		expect(h.sheets).toBe(1);
+		await expect(h.control("handoff", " \n")).rejects.toThrow(unavailable);
+		await expect(h.control("hint", "too early")).rejects.toThrow(unavailable);
+		await expect(
+			h.control("handoff", "wrong owner", { kind: "sub", id: "Child", name: "task", depth: 1 }),
+		).rejects.toThrow(unavailable);
+		await h.control("handoff", "Evidence: local://source.md");
+		await expect(h.control("handoff", "duplicate")).rejects.toThrow(unavailable);
+		await expect(h.control("revise")).rejects.toThrow(unavailable);
+		await h.control("hint", "also check the control image");
+		expect(h.project?.goal).toBe(original);
+		await h.control("revise", "只研究暗纹");
+		await h.control("stop");
+		await h.invoke("off");
+		await expect(h.control("hint", "too late")).rejects.toThrow(unavailable);
+		expect(h.tools).toEqual(["read", "task"]);
+		expect(h.project).toMatchObject({ original, goal: "只研究暗纹", status: "paused" });
+		expect(h.project?.entries.map(e => e.kind)).toEqual(["start", "handoff", "hint", "revise", "pause"]);
+		await h.invoke("another topic");
+		expect(h.notices.pop()).toContain("/autoresearch clear");
+		await h.invoke("resume");
+		expect(h.session.research?.active).toBe(true);
+		expect(h.requests).toHaveLength(1);
+		await h.invoke("clear");
+		expect(h.project).toBeUndefined();
+		expect(h.visible).toBe(false);
+		expect(h.tools).toEqual(["read", "task"]);
+	});
+});
+
+describe("autoresearch session journal", () => {
+	it("reopens an interrupted briefing paused, requests only an explicit resume, and isolates another session in the same cwd", async () => {
+		let file: string;
+		{
+			await using h = await research();
+			await h.invoke("where do the stripes come from?");
+			file = h.journal.getSessionFile()!;
+		}
+		await using other = await research();
+		expect(other.visible).toBe(false);
+		expect(other.project).toBeUndefined();
+		await using h = await research(await reopen(file));
+		expect(h.project?.status).toBe("paused");
+		expect(h.visible).toBe(true);
+		expect(h.session.research?.active).toBe(false);
+		expect(h.requests).toEqual([]);
+		await h.invoke("resume");
+		expect(h.requests).toEqual([expect.stringContaining("where do the stripes come from?")]);
+		await h.control("handoff", "Start from the raw measurements.");
+		h.session.research!.detach();
+		await h.emit({ type: "session_clear" });
+		expect(h.project?.latest).toMatchObject({ kind: "pause", reason: expect.stringContaining("resume") });
+		expect(h.session.research?.active).toBe(false);
+		await expect(h.control("stop")).rejects.toThrow(unavailable);
+		expect(h.tools).not.toContain("research_control");
+	});
+
+	it("ignores old controls, follows the selected branch and rejects a late control before the tree hook", async () => {
+		const journal = saved();
+		const before = journal.appendCustomEntry("autoresearch-control", { mode: "on", goal: "legacy" });
+		await using h = await research(journal);
+		expect(h.visible).toBe(false);
+		await h.invoke("branch A");
+		const a = journal.getLeafId()!;
+		journal.branch(before);
+		await expect(h.control("handoff", "from A")).rejects.toThrow(unavailable);
+		expect(journal.getLeafId()).toBe(before);
+		h.session.research!.detach();
+		await h.emit({ type: "session_tree", oldLeafId: a, newLeafId: before });
+		expect(h.visible).toBe(false);
+		expect(h.tools).not.toContain("research_control");
+		await h.invoke("branch B");
+		const b = journal.getLeafId()!;
+		journal.branch(a);
+		h.session.research!.detach();
+		await h.emit({ type: "session_tree", oldLeafId: b, newLeafId: a });
+		expect(h.visible).toBe(true);
+		expect(h.project).toMatchObject({ original: "branch A", status: "paused" });
+		expect(h.requests).toHaveLength(2);
+		await h.invoke("resume");
+		expect(h.requests.at(-1)).toContain("branch A");
+		expect(h.requests.at(-1)).not.toContain("branch B");
+	});
+
+	it("keeps a damaged active record read-only instead of executing, replacing or clearing it", async () => {
+		const journal = saved();
+		await journal.ensureOnDisk();
+		journal.appendCustomEntry("research-event", { kind: "start", project: "42", original: "a real question" });
+		const invalid = journal.appendCustomEntry("research-event", { kind: "handoff", project: "42", text: 42 });
+		await journal.close();
+		await using h = await research(await reopen(journal.getSessionFile()!));
+		expect(h.notices.pop()).toBe("Invalid autoresearch record");
+		for (const args of ["resume", "replacement", "clear"]) {
+			await h.invoke(args);
+			expect(h.notices.pop()).toBe("Invalid autoresearch record");
+		}
+		expect(h.journal.getLeafId()).toBe(invalid);
+		expect(h.tools).not.toContain("research_control");
+		expect(h.requests).toEqual([]);
+	});
+
+	it("replays the decision snapshot, late report, unresolved objection and interrupted jobs; repairs missing evidence projections", async () => {
+		const journal = saved();
+		await journal.ensureOnDisk();
+		const append = (event: ResearchEvent) => journal.appendCustomEntry("research-event", { ...event, project: "42" });
+		append({ kind: "start", original: "Compare stripe suppression" });
+		const handoff = append({ kind: "handoff", text: "Preserve fine lines" });
+		append({ kind: "launch", role: "research-leader", agentId: "L1", source: handoff });
+		const decision = append({
+			kind: "decision",
+			agentId: "L1",
+			through: handoff,
+			decision: {
+				action: "dispatch",
+				state: "Measure independently",
+				text: "Different substrates",
+				evidence: [],
+				cancel: [],
+				groups: [
+					{
+						work: ["paper", "canvas", "silk"].map(intent => ({
+							role: "researcher" as const,
+							intent,
+							parents: [],
+							writes: [],
+						})),
+					},
+				],
+			},
 		});
-		host.notifications.length = 0;
-		host.widgetUpdates.length = 0;
-		await host.toggle();
-		expect(host.notifications).toEqual([]);
-		expect(host.widgetUpdates).toEqual(["autoresearch"]);
+		for (const [index, agentId] of ["A", "B", "C"].entries()) {
+			append({ kind: "launch", role: "researcher", source: decision, agentId, index });
+		}
+		const report = (agentId: string, observations: string) =>
+			append({
+				kind: "report",
+				agentId,
+				report: {
+					status: "completed",
+					summary: "Measured",
+					observations,
+					interpretation: "No reduction",
+					evidence: ["Table 2"],
+				},
+			});
+		const through = report("A", "Fine lines intact");
+		append({ kind: "launch", role: "research-leader", agentId: "L2", source: through });
+		const late = report("B", "Residual increased to 0.401");
+		const source = append({
+			kind: "decision",
+			agentId: "L2",
+			through,
+			decision: {
+				action: "review",
+				state: "One result",
+				text: "Assess scope",
+				evidence: [through],
+				cancel: [],
+				groups: [],
+			},
+		});
+		append({ kind: "launch", role: "research-reviewer", agentId: "R", source });
+		append({
+			kind: "review",
+			agentId: "R",
+			source,
+			mode: "direction",
+			review: { verdict: "insufficient", reason: "No blind set", evidence: ["Table 2"], required: "New data" },
+		});
+		await journal.close();
+		await using h = await research(await reopen(journal.getSessionFile()!));
+		const p = h.project!;
+		expect(p.status).toBe("paused");
+		expect(p.entries[p.cursor].id).toBe(through);
+		expect(
+			p.entries
+				.slice(p.cursor + 1)
+				.filter(e => e.kind === "report")
+				.map(e => e.id),
+		).toEqual([late]);
+		expect(p.resultRounds).toBe(1);
+		expect(p.reviewed).toBe(1);
+		expect(p.objections.map(e => e.review.reason)).toEqual(["No blind set"]);
+		expect(p.interrupted.map(e => e.agentId)).toEqual(["C"]);
+		expect(p.active.size).toBe(0);
+		const projection = resolveLocalUrlToPath(address(p.get(late)!), h.journal);
+		expect(await Bun.file(projection).exists()).toBe(false);
+		await h.invoke("resume");
+		expect(h.requests).toEqual([]);
+		expect(h.project?.latest.kind).toBe("resume");
+		const markdown = await Bun.file(projection).text();
+		expect(markdown).toContain("Residual increased to 0.401");
+		expect(markdown).toContain("history://B");
+		expect(markdown).toContain("Table 2");
 	});
+});
 
-	it("sends the argument as the user message and creates a slug branch", async () => {
-		using dir = makeTempDir();
-		const host = commandHarness(dir.path());
-		await host.invoke("reduce benchmark variance");
-		expect(host.sentMessages).toEqual(["reduce benchmark variance"]);
-		expect(host.branch()).toMatch(/^autoresearch\/reduce-benchmark-variance-\d{8}$/);
+it("never changes Git HEAD, branch, index or user bytes on start, off, obsolete clear flags, clear or reopen", async () => {
+	const git = (...args: string[]) => {
+		const result = Bun.spawnSync(["git", ...args], {
+			cwd: cwd(),
+			env: { PATH: process.env.PATH, HOME: workspace.join("home"), GIT_CONFIG_NOSYSTEM: "1" },
+		});
+		if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+		return result.stdout.toString();
+	};
+	const tracked = workspace.join("home", "work", "tracked");
+	const untracked = workspace.join("home", "work", "not added.bin");
+	git("init", "-q", "-b", "main");
+	await Bun.write(tracked, "base\n");
+	git("add", "tracked");
+	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "initial");
+	await Bun.write(tracked, "staged\n");
+	git("add", "tracked");
+	await Bun.write(tracked, "unsaved work\n");
+	await Bun.write(untracked, new Uint8Array([0, 1, 2, 255]));
+	const snapshot = async () => ({
+		branch: git("symbolic-ref", "HEAD"),
+		head: git("rev-parse", "HEAD"),
+		index: git("ls-files", "--stage", "-z"),
+		tracked: await Bun.file(tracked).bytes(),
+		untracked: await Bun.file(untracked).bytes(),
 	});
-
-	it("reports a dirty worktree without checking out a branch or starting a turn", async () => {
-		using dir = makeTempDir();
-		const host = commandHarness(dir.path(), true);
-		await host.invoke();
-		expect(host.notifications).toEqual([{ type: "error", message: expect.stringContaining("dirty") }]);
-		expect(host.branch()).toBe("main");
-		expect(host.sentMessages).toEqual([]);
-	});
-
-	it("does not install autoresearch edit guards", () => {
-		using dir = makeTempDir();
-		expect(commandHarness(dir.path()).handlers.has("tool_call")).toBe(false);
-	});
+	const before = await snapshot();
+	let file: string;
+	let projection: string;
+	{
+		await using h = await research();
+		await h.invoke("analyze stripes");
+		file = h.journal.getSessionFile()!;
+		projection = resolveLocalUrlToPath(address(h.project!.entries[0]), h.journal);
+		expect(await snapshot()).toEqual(before);
+		const leaf = h.journal.getLeafId();
+		for (const args of ["clear --reset-tree", "clear old-project"]) {
+			await h.invoke(args);
+			expect(h.notices.pop()).toBe("Use /autoresearch clear without flags.");
+			expect(h.journal.getLeafId()).toBe(leaf);
+			expect(h.session.research?.active).toBe(true);
+		}
+		await h.invoke("off");
+		expect(await snapshot()).toEqual(before);
+	}
+	{
+		await using h = await research(await reopen(file));
+		expect(h.project?.status).toBe("paused");
+		await h.invoke("clear");
+		expect(h.visible).toBe(false);
+		expect(await snapshot()).toEqual(before);
+	}
+	await using h = await research(await reopen(file));
+	expect(h.project).toBeUndefined();
+	expect(h.journal.getLeafEntry()).toMatchObject({ customType: "research-event", data: { kind: "clear" } });
+	expect(await Bun.file(projection).text()).toContain("analyze stripes");
+	expect(await snapshot()).toEqual(before);
 });

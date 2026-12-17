@@ -4055,7 +4055,7 @@ function getOpenAIResponsesTerminalEvent(event: ResponseStreamEvent): OpenAIResp
 
 export interface ProcessResponsesStreamOptions {
 	onFirstToken?: () => void;
-	onOutputItemDone?: (item: ResponseOutputItem) => void;
+	onOutputItemDone?: (item: ResponseOutputItem, outputIndex: number) => void;
 	/**
 	 * Called when a terminal `response.completed`, `response.incomplete`, or
 	 * `response.done` event is successfully processed. Only invoked on the
@@ -4738,7 +4738,7 @@ export async function processResponsesStream<TApi extends Api>(
 				appendResponsesImageResult(output, stream, item.result);
 			}
 			// After the branches so the native history item carries any normalization above.
-			options?.onOutputItemDone?.(item);
+			options?.onOutputItemDone?.(item, event.output_index);
 		} else if (terminalEvent) {
 			const response = terminalEvent.response;
 			const shouldPromoteIncompleteToolUse =

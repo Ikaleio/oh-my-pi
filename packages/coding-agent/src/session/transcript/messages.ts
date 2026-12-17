@@ -34,6 +34,9 @@ export const BACKGROUND_TAN_DISPATCH_MESSAGE_TYPE = "background-tan-dispatch";
 /** `customType` of both rows a finished `/tan` leaves in its owner's session; see {@link TanResultDetails}. */
 export const TAN_RESULT_MESSAGE_TYPE = "tan-result";
 
+/** Main's own published remark, distinct from research status and raw worker output. */
+export const RESEARCH_FINDING_MESSAGE_TYPE = "research-finding";
+
 export const PREWALK_PLAN_MESSAGE_TYPE = "prewalk-plan";
 
 /** Custom message type for the transient Vibe mode directive. */

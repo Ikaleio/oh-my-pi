@@ -869,12 +869,21 @@ function approxTokenCount(text: string): number {
 // Preserve Data
 // ============================================================================
 
+/** Preserve the model family on mixed gateways. First-party archives already
+ * identify their backend through the provider and keep their existing format. */
+export function remoteCompactionSource(model: Model): { provider: string; modelClass?: string } {
+	const provider = model.provider;
+	return provider === "openai" || provider === "openai-codex"
+		? { provider }
+		: { provider, modelClass: model.identity?.class };
+}
+
 /** Store V2 replacement history in the OpenAI remote-compaction preserve slot. */
 export function storeCompactionV2PreserveData(response: CompactionV2Response, model: Model): Record<string, unknown> {
 	return {
 		[OPENAI_REMOTE_COMPACTION_PRESERVE_KEY]: {
 			version: "v2",
-			provider: model.provider,
+			...remoteCompactionSource(model),
 			replacementHistory: response.replacementHistory,
 			usedTokens: response.usedTokens,
 			usage: response.usage,
@@ -886,7 +895,9 @@ export function storeCompactionV2PreserveData(response: CompactionV2Response, mo
 /** Retrieve preserved OpenAI replacement history that V2 can extend. */
 export function getCompactionV2PreserveData(
 	preserveData: Record<string, unknown> | undefined,
-): { provider: string; replacementHistory: Array<Record<string, unknown>>; usedTokens: number } | undefined {
+):
+	| { provider: string; modelClass?: string; replacementHistory: Array<Record<string, unknown>>; usedTokens: number }
+	| undefined {
 	const candidate = preserveData?.[OPENAI_REMOTE_COMPACTION_PRESERVE_KEY];
 	if (!isRecord(candidate)) return undefined;
 	const provider = stringField(candidate, "provider");
@@ -895,6 +906,7 @@ export function getCompactionV2PreserveData(
 
 	return {
 		provider,
+		modelClass: stringField(candidate, "modelClass"),
 		replacementHistory: candidate.replacementHistory as Array<Record<string, unknown>>,
 		usedTokens: numberField(candidate, "usedTokens") ?? 0,
 	};
