@@ -5,8 +5,9 @@ import { createBrowserPrelude, resolveBrowserKind, resolveRelayKind } from "@oh-
 import { acquireBrowser, type BrowserKindTag, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
 import type { RelayKind } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/kind";
 import { DISCARDED_TABS_PROTOCOL_VERSION } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
-import { relayCdpEndpoint, relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
+import { relayCdpEndpoint } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import { toolSession } from "../helpers/Ucodingagen5";
+import { useRelayTestToken } from "./browser-relay-fixture";
 
 describe("resolveRelayKind", () => {
 	it.each([
@@ -30,6 +31,8 @@ function sessionWith(settings: Record<string, unknown> = {}, taskDepth?: number)
 }
 
 describe("Windows relay acquisition", () => {
+	const token = useRelayTestToken();
+
 	it("verifies identity before CDP and uses the fixed socket without attempting a restart", async () => {
 		const windowsInstance = crypto.randomUUID();
 		const protocol = String(DISCARDED_TABS_PROTOCOL_VERSION);
@@ -83,9 +86,7 @@ describe("Windows relay acquisition", () => {
 		version = ready;
 		const handle = await acquireBrowser(kind, opts);
 		try {
-			expect("wsEndpoint" in handle && handle.wsEndpoint).toBe(
-				relayCdpEndpoint(server.url.host, await relayToken()),
-			);
+			expect("wsEndpoint" in handle && handle.wsEndpoint).toBe(relayCdpEndpoint(server.url.host, token));
 			await expect(acquireBrowser({ ...kind, windowsInstance: crypto.randomUUID() }, opts)).rejects.toThrow(
 				/verified Windows relay did not answer/,
 			);

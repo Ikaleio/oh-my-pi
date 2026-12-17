@@ -1,7 +1,6 @@
 import { tryParseJson } from "@oh-my-pi/pi-utils";
 import { isWhitespace } from "@oh-my-pi/pi-utils/json-lexer";
 
-type RedactPrefix = (text: string, complete: boolean) => { shown: string; held: string };
 type Expect = "root" | "firstKey" | "key" | "colon" | "firstValue" | "value" | "separator" | "done" | "invalid";
 
 // Only complete escapes belong to a decoded run. Keep a trailing split escape
@@ -22,10 +21,32 @@ export class JsonToolArgsStream {
 	#expect: Expect = "root";
 	#string: "key" | "value" | undefined;
 	#held = "";
+	#cut = 0;
+	#shown = "";
 	#escape = "";
 	#scalar = "";
 
-	push(delta: string, redact: RedactPrefix): string {
+	constructor(
+		private readonly redact: (value: string) => string,
+		private readonly cutAt: (value: string, from: number) => number,
+	) {}
+
+	/** Keep the decoded string's left context for lookbehind, but send only newly settled bytes. */
+	#project(complete: boolean): string | undefined {
+		const cut = complete ? this.#held.length : this.cutAt(this.#held, this.#cut);
+		if (cut === this.#cut) return "";
+		const shown = this.redact(this.#held.slice(0, cut));
+		if (!shown.startsWith(this.#shown)) {
+			this.#expect = "invalid";
+			return undefined;
+		}
+		const delta = encodeStringContent(shown.slice(this.#shown.length));
+		this.#shown = shown;
+		this.#cut = cut;
+		return delta;
+	}
+
+	push(delta: string): string {
 		if (this.#expect === "invalid") return "";
 		const input = this.#escape + delta;
 		this.#escape = "";
@@ -43,7 +64,11 @@ export class JsonToolArgsStream {
 						out += JSON.stringify(this.#held);
 						this.#expect = "colon";
 					} else {
-						out += `${encodeStringContent(redact(this.#held, true).shown)}"`;
+						const tail = this.#project(true);
+						if (tail === undefined) break;
+						out += `${tail}"`;
+						this.#cut = 0;
+						this.#shown = "";
 						this.#expect = "separator";
 					}
 					this.#held = "";
@@ -57,9 +82,8 @@ export class JsonToolArgsStream {
 				}
 				this.#escape = input.slice(pos);
 				if (this.#string === "value") {
-					const { shown, held } = redact(this.#held, false);
-					this.#held = held;
-					out += encodeStringContent(shown);
+					const tail = this.#project(false);
+					if (tail !== undefined) out += tail;
 				}
 				break;
 			}

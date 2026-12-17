@@ -1,3 +1,4 @@
+import { afterEach, beforeEach } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
@@ -8,6 +9,19 @@ import { writeRelayNativeHost } from "@oh-my-pi/pi-coding-agent/tools/browser/re
 import { NATIVE_HOST } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
 import { VERSION } from "@oh-my-pi/pi-utils/dirs";
 import { $ } from "bun";
+import { restoreEnvValue } from "../helpers/settings-test-state";
+
+/** A fixture relay and its clients (including native host children) never use the user's browser token. */
+export function useRelayTestToken(): string {
+	const token = crypto.randomUUID();
+	let previous: string | undefined;
+	beforeEach(() => {
+		previous = process.env.PI_BROWSER_RELAY_TOKEN;
+		process.env.PI_BROWSER_RELAY_TOKEN = token;
+	});
+	afterEach(() => restoreEnvValue("PI_BROWSER_RELAY_TOKEN", previous));
+	return token;
+}
 
 export interface FixtureRelayExtension {
 	dir: string;

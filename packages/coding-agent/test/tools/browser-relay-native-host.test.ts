@@ -14,11 +14,14 @@ import {
 import { resolveSessionCwd } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/panel-sessions";
 import { requestRelayRestart, waitForRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
 import { RELAY_RESTART_PATH } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
-import { relayAuthHeaders, relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
+import { relayAuthHeaders } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import * as dirs from "@oh-my-pi/pi-utils/dirs";
 import type { FromNativeHost, ToNativeHost } from "../../../browser-relay/extension/messages";
 import { discoverRelayEndpoints } from "../../src/tools/browser/relay/discovery";
 import * as wslNetworking from "../../src/tools/browser/relay/wsl-networking";
+import { useRelayTestToken } from "./browser-relay-fixture";
+
+const TOKEN = useRelayTestToken();
 
 /**
  * Stand-in for `omp --mode rpc`: announces protocol v2, answers negotiation, echoes `echo` commands with the protocol
@@ -81,7 +84,7 @@ interface Harness {
 	spawnedIn: string[];
 }
 
-async function startHost(relayPort = 0): Promise<Harness> {
+async function startHost(relayPort = 0, heartbeatTimeoutMs?: number): Promise<Harness> {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-native-host-"));
 	cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
 	const script = path.join(dir, "fake-rpc.ts");
@@ -116,6 +119,7 @@ async function startHost(relayPort = 0): Promise<Harness> {
 			return spawnRpcChild([process.execPath, script], cwd, relay);
 		},
 		relayPort,
+		...(heartbeatTimeoutMs === undefined ? {} : { heartbeatTimeoutMs }),
 		log: () => {},
 	};
 	const done = serveNativeHost(io);
@@ -213,6 +217,32 @@ describe("native host", () => {
 		expect(host.received.some(message => message.t === "exit")).toBe(false);
 	}, 20_000);
 
+	it("keeps the child alive while the extension pings, and stops it when the pings stop", async () => {
+		const host = await startHost(0, 700);
+		startChat(host);
+		await host.waitFor("ready");
+		// Heartbeats keep the watchdog quiet.
+		for (let i = 0; i < 3; i++) {
+			await new Promise(resolve => setTimeout(resolve, 400));
+			host.send({ t: "ping" });
+		}
+		// Once they stop, the watchdog kills the child without any port disconnect, and the host reports the exit.
+		await host.done;
+		expect(host.received.some(message => message.t === "exit")).toBe(true);
+	}, 20_000);
+
+	it("keeps the child of a worker that never pings", async () => {
+		// Extension workers from before the heartbeat send no pings; the watchdog must not end their sessions.
+		const host = await startHost(0, 200);
+		startChat(host);
+		await host.waitFor("ready");
+		// Real time, like the ping test above: the watchdog races a spawned child's real I/O. Five timeouts' worth.
+		await Bun.sleep(1_000);
+		expect(host.received.some(message => message.t === "exit")).toBe(false);
+		host.disconnect();
+		await host.done;
+	}, 20_000);
+
 	it("refuses a missing directory without spawning", async () => {
 		const host = await startHost();
 		const missing = path.join(os.tmpdir(), `omp-missing-${Date.now()}`);
@@ -241,7 +271,7 @@ const HELLO = {
 /** The `ompRelayInstance` of the relay answering on `port`. */
 async function relayInstance(port: number): Promise<unknown> {
 	const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
-		headers: relayAuthHeaders(await relayToken()),
+		headers: relayAuthHeaders(TOKEN),
 	});
 	const body: unknown = await response.json();
 	return typeof body === "object" && body !== null ? Reflect.get(body, "ompRelayInstance") : undefined;
@@ -322,9 +352,9 @@ test.skipIf(process.platform !== "linux").each([
 });
 
 test("terminal relay publishes its assigned port and retires it when Chrome disconnects", async () => {
-	const before = new Set(await discoverRelayEndpoints());
+	await discoveryFixture();
 	const host = await linkedHost(0, "dynamic-browser");
-	const url = (await discoverRelayEndpoints()).find(endpoint => !before.has(endpoint));
+	const [url] = await discoverRelayEndpoints();
 	if (!url) throw new Error("relay did not publish an endpoint");
 	expect(await waitForRelayExtension(url)).toBe("ready");
 	host.disconnect();
@@ -370,7 +400,7 @@ describe("native host relay link", () => {
 		expect(await requestRelayRestart(cdpUrl, { idleOnly: false })).toBe(false);
 		const restart = await fetch(`${cdpUrl}${RELAY_RESTART_PATH}?version=999.0.0`, {
 			method: "POST",
-			headers: relayAuthHeaders(await relayToken()),
+			headers: relayAuthHeaders(TOKEN),
 		});
 		expect(restart.status).toBe(202);
 		await host.done;

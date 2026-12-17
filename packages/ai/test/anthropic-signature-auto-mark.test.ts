@@ -91,6 +91,9 @@ describe("#4297 anthropic-messages runtime signing auto-mark", () => {
 		const retryBlocks = firstAssistantBlocks(payloads[1]);
 		expect(ofType(retryBlocks, "thinking")).toBeUndefined();
 		expect(JSON.stringify(retryBlocks)).not.toContain(REASONING);
+		expect(retryBlocks.filter(block => block.type === "text").map(block => block.text)).toEqual([
+			"The README covers the CLI.",
+		]);
 		expect(providerSessionState.get(stateKey(model))).toMatchObject({ replayUnsignedThinkingDisabled: true });
 		expect(result.disabledFeatures).toContain("unsigned-thinking-replay");
 	});
@@ -119,6 +122,9 @@ describe("#4297 anthropic-messages runtime signing auto-mark", () => {
 		const blocks = firstAssistantBlocks(payloads[0]);
 		expect(ofType(blocks, "thinking")).toBeUndefined();
 		expect(JSON.stringify(blocks)).not.toContain(REASONING);
+		expect(blocks.filter(block => block.type === "text").map(block => block.text)).toEqual([
+			"The README covers the CLI.",
+		]);
 		expect(result.disabledFeatures).toContain("unsigned-thinking-replay");
 	});
 

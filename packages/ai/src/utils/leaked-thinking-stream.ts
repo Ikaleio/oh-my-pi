@@ -13,11 +13,9 @@
  * block — the only content so far — as a closed thinking block, replacing the
  * block in place at its content index.
  *
- * Applied to every provider stream *except* official first-party endpoints
- * (the official Anthropic API and the official OpenAI / OpenAI-Codex endpoints),
- * which return structured thinking and never leak — `healLeakedThinking` in
- * `../stream.ts` gates the wrap so the healer cannot misfire on legitimate
- * fenced content those models emit as visible text.
+ * `healLeakedThinking` in `../stream.ts` skips structured-only model classes
+ * even behind a relay, and limits Gemini to its thinking fence. Literal markup
+ * in those models' answers must not disappear into a thinking block.
  *
  * The healing is idempotent: a second pass over already-clean text finds no
  * fences, so wrapping a provider that already heals (or wrapping twice) is a
@@ -122,8 +120,13 @@ export function wrapLeakedThinkingStream(
 						break;
 					}
 					case "text_end": {
+						projector ??= new LeakedThinkingProjector(out, event.partial, options);
 						const block = event.partial.content[event.contentIndex];
-						projector?.textEnd(event.contentIndex, block?.type === "text" ? block.textSignature : undefined);
+						projector.textEnd(
+							event.contentIndex,
+							event.content,
+							block?.type === "text" ? block.textSignature : undefined,
+						);
 						break;
 					}
 					case "thinking_delta": {
@@ -178,9 +181,8 @@ export function wrapLeakedThinkingStream(
 						out.push({ type: "error", reason: event.reason, error: { ...event.error, content } });
 						return;
 					}
-					// text_start/thinking_start are ignored: the projector owns block
-					// boundaries (matches wrapInbandToolStream). text_end and thinking_end
-					// are handled to capture signatures delivered at block close.
+					// text_start/thinking_start are ignored: the projector opens blocks
+					// when there is content to emit.
 				}
 			}
 			// Inner ended via end(result) without a terminal event.
@@ -258,11 +260,7 @@ class LeakedThinkingProjector {
 	/** Feed a visible-text delta through the healer, splitting leaked fences live. */
 	text(srcIndex: number, delta: string, signature: string | undefined): void {
 		const startsSource = this.#activeTextSourceIndex !== srcIndex;
-		if (this.#activeTextSourceIndex !== undefined && startsSource) {
-			this.#flushHealer();
-			this.#closeText();
-			this.#closeThinking();
-		}
+		if (this.#activeTextSourceIndex !== undefined && startsSource) this.#closeTextSource();
 		this.#activeTextSourceIndex = srcIndex;
 		this.#fedTextLengths.set(srcIndex, (this.#fedTextLengths.get(srcIndex) ?? 0) + delta.length);
 		if (startsSource || signature !== undefined) this.#lastTextSignature = signature;
@@ -316,9 +314,7 @@ class LeakedThinkingProjector {
 	 * the signature item must precede the function call it signs.
 	 */
 	#projectSignedThinking(srcIndex: number, source: ThinkingContent): void {
-		this.#flushHealer();
-		this.#closeText();
-		this.#closeThinking();
+		this.#closeTextSource();
 		const block: ThinkingContent = { type: "thinking", thinking: "" };
 		adoptThinkingState(block, source);
 		this.#partial.content.push(block);
@@ -342,9 +338,7 @@ class LeakedThinkingProjector {
 
 	/** Forward a completed native image after releasing held text. */
 	image(srcIndex: number, content: ImageContent): void {
-		this.#flushHealer();
-		this.#closeText();
-		this.#closeThinking();
+		this.#closeTextSource();
 		this.#partial.content.push(content);
 		const index = this.#partial.content.length - 1;
 		this.#anchor(index, srcIndex);
@@ -356,24 +350,27 @@ class LeakedThinkingProjector {
 		});
 	}
 
-	/**
-	 * Stamp a source text block's completed signature onto every block projected
-	 * from it. Gemini signs a reply with an empty part after its last text chunk,
-	 * so the signature is absent while the reply's deltas stream.
-	 */
-	textEnd(srcIndex: number, signature: string | undefined): void {
-		if (signature === undefined) return;
-		if (this.#activeTextSourceIndex === srcIndex) this.#lastTextSignature = signature;
-		const projected = this.#textBlocksBySource.get(srcIndex);
-		if (projected) for (const block of projected) block.textSignature = signature;
+	/** Finalize this source block once its last text and replay signature are known. */
+	textEnd(srcIndex: number, content: string, signature: string | undefined): void {
+		this.#syncFinalText(srcIndex, content, signature);
+		if (this.#activeTextSourceIndex === srcIndex) this.#closeTextSource();
+	}
+
+	#syncFinalText(srcIndex: number, content: string, signature: string | undefined): void {
+		if (signature !== undefined) {
+			// Gemini can sign a reply after its last text delta; sign all pieces split from it.
+			if (this.#activeTextSourceIndex === srcIndex) this.#lastTextSignature = signature;
+			const projected = this.#textBlocksBySource.get(srcIndex);
+			if (projected) for (const block of projected) block.textSignature = signature;
+		}
+		const fedLength = this.#fedTextLengths.get(srcIndex) ?? 0;
+		if (content.length > fedLength) this.text(srcIndex, content.slice(fedLength), signature);
 	}
 
 	/** Forward a native tool call's start, releasing any held-back text first. */
 	toolStart(srcIndex: number, source: StreamingToolCall | undefined): void {
 		if (!source) return;
-		this.#flushHealer();
-		this.#closeText();
-		this.#closeThinking();
+		this.#closeTextSource();
 		const block = cloneToolCall(source);
 		this.#partial.content.push(block);
 		const index = this.#partial.content.length - 1;
@@ -407,9 +404,7 @@ class LeakedThinkingProjector {
 			return;
 		}
 		// `end` without a matching `start` — release held text, then forward whole.
-		this.#flushHealer();
-		this.#closeText();
-		this.#closeThinking();
+		this.#closeTextSource();
 		const block = cloneToolCall(toolCall);
 		this.#partial.content.push(block);
 		const index = this.#partial.content.length - 1;
@@ -439,22 +434,9 @@ class LeakedThinkingProjector {
 		}
 		for (let srcIndex = 0; srcIndex < message.content.length; srcIndex++) {
 			const block = message.content[srcIndex];
-			if (block?.type !== "text") continue;
-			this.textEnd(srcIndex, block.textSignature);
-			const fedLength = this.#fedTextLengths.get(srcIndex) ?? 0;
-			if (block.text.length <= fedLength) continue;
-			if (this.#activeTextSourceIndex !== undefined && this.#activeTextSourceIndex !== srcIndex) {
-				this.#flushHealer();
-				this.#closeText();
-				this.#closeThinking();
-			}
-			this.#activeTextSourceIndex = srcIndex;
-			this.#lastTextSignature = block.textSignature;
-			this.#apply(this.#feed(block.text.slice(fedLength)), this.#lastTextSignature, srcIndex);
+			if (block?.type === "text") this.#syncFinalText(srcIndex, block.text, block.textSignature);
 		}
-		this.#flushHealer();
-		this.#closeText();
-		this.#closeThinking();
+		this.#closeTextSource();
 		return this.#mergeServerToolHistory(message);
 	}
 
@@ -561,7 +543,7 @@ class LeakedThinkingProjector {
 		return this.#thinking.index;
 	}
 
-	#flushHealer(): void {
+	#closeTextSource(): void {
 		const srcIndex = this.#activeTextSourceIndex;
 		if (srcIndex !== undefined) {
 			const events = this.#toolScanner ? this.#healThinking(this.#toolScanner.flush()) : [];
@@ -569,6 +551,8 @@ class LeakedThinkingProjector {
 			this.#apply(events, this.#lastTextSignature, srcIndex);
 		}
 		this.#activeTextSourceIndex = undefined;
+		this.#closeText();
+		this.#closeThinking();
 	}
 
 	#anchor(index: number, srcIndex: number): void {

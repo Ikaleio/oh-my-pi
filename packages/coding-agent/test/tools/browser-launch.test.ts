@@ -228,7 +228,7 @@ describe("browser executable selection", () => {
 	it.skipIf(process.platform !== "linux")(
 		"rejects executable wrappers that are not Chromium-family browsers",
 		async () => {
-			const tempDir = TempDir.createSync("@browser-probe-");
+			const tempDir = TempDir.createSync("browser-probe-");
 			try {
 				const wrapper = path.join(tempDir.path(), "google-chrome");
 				const chromium = path.join(tempDir.path(), "chromium");
@@ -251,7 +251,7 @@ describe("browser executable selection", () => {
 
 	it("does not launch the candidate to probe its version off Linux (#8445)", async () => {
 		for (const platform of ["win32", "darwin"] as const) {
-			const tempDir = TempDir.createSync(`@browser-probe-${platform}-`);
+			const tempDir = TempDir.createSync(`browser-probe-${platform}-`);
 			try {
 				const marker = path.join(tempDir.path(), "gui-launched");
 				const fakeChrome = path.join(tempDir.path(), "chrome.exe");
@@ -276,7 +276,7 @@ describe("browser executable selection", () => {
 	});
 
 	it("honors PUPPETEER_EXECUTABLE_PATH before a detected Windows system Chrome", async () => {
-		const tempDir = TempDir.createSync("@browser-executable-");
+		const tempDir = TempDir.createSync("browser-executable-");
 		try {
 			const override = path.join(tempDir.path(), "chrome-headless-shell.exe");
 			const systemChrome = path.join(tempDir.path(), "Google\\Chrome\\Application\\chrome.exe");
@@ -302,7 +302,7 @@ describe("browser executable selection", () => {
 	it.skipIf(process.platform === "win32")(
 		"prefers Chrome for Testing over system Chrome on macOS (#8673)",
 		async () => {
-			const dir = TempDir.createSync("@browser-macos-cft-");
+			const dir = TempDir.createSync("browser-macos-cft-");
 			try {
 				const platform = os.arch() === "arm64" ? BrowserPlatform.MAC_ARM : BrowserPlatform.MAC;
 				const { env, executable } = await seedChromeForTesting(dir, platform);
@@ -318,10 +318,42 @@ describe("browser executable selection", () => {
 		},
 	);
 
+	// Fixed system paths would be found before the emulated empty PATH; Windows cannot run the sh stand-in.
+	it.skipIf(
+		process.platform === "win32" ||
+			systemChromiumCandidatesForTest("linux", "/nonexistent", () => undefined).some(p => fs.existsSync(p)),
+	)("uses a PATH Chromium on linux/arm64 and fails without one instead of downloading", async () => {
+		const dir = TempDir.createSync("browser-linux-arm64-");
+		try {
+			const bin = dir.join("bin");
+			fs.mkdirSync(bin);
+			const env = {
+				...probeEnv(),
+				HOME: dir.join("home"),
+				PATH: bin,
+				XDG_CACHE_HOME: dir.join("cache"),
+				OMP_BROWSER_PROBE_PLATFORM: "linux-arm64",
+			};
+			const missing = Bun.spawnSync([process.execPath, EXECUTABLE_PROBE], { env, stdout: "pipe", stderr: "pipe" });
+			const stderr = new TextDecoder().decode(missing.stderr);
+			expect(missing.exitCode).not.toBe(0);
+			expect(stderr).toContain("Chrome for Testing ships no linux/arm64 build");
+			expect(stderr).toContain("apt-get install chromium");
+			expect(stderr).not.toContain("must not download");
+
+			const chromium = path.join(bin, "chromium");
+			await Bun.write(chromium, "#!/bin/sh\necho 'Chromium 140.0.7339.80'\n");
+			fs.chmodSync(chromium, 0o755);
+			expect(runExecutableProbe(env)).toBe(chromium);
+		} finally {
+			await dir.remove();
+		}
+	});
+
 	it.skipIf(process.platform === "win32")(
 		"uses Chrome for Testing, not Edge, for sign-in windows (#16141)",
 		async () => {
-			const dir = TempDir.createSync("@browser-signin-edge-");
+			const dir = TempDir.createSync("browser-signin-edge-");
 			try {
 				const platform = detectBrowserPlatform();
 				if (!platform) throw new Error("Expected a Chrome for Testing platform");

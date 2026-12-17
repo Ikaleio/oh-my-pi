@@ -2,6 +2,7 @@ import type { Api, Model, ModelSpec, RemoteCompactionConfig } from "@oh-my-pi/pi
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { getVariantAliasSources, resolveVariantSelector } from "@oh-my-pi/pi-catalog/compat/collapse";
 import {
+	costReference,
 	getBundledModelReferenceIndex,
 	inheritReferenceThinking,
 	resolveModelReference,
@@ -9,7 +10,7 @@ import {
 import { runnerApiKind } from "@oh-my-pi/pi-catalog/types";
 import { logger } from "@oh-my-pi/pi-utils";
 import { type ConfigHeaderResolver, type ConfigHeaderSource, createConfigHeaderResolver } from "./resolve-config-value";
-import { type ModelPatch, mergeCompat, mergeRemoteCompactionConfig } from "./model-patch";
+import { authoredPatchCompat, type ModelPatch, mergeCompat, mergeRemoteCompactionConfig } from "./model-patch";
 import { parseModelString } from "./model-selector";
 import type { ModelOverride, ProviderAuthMode } from "./models-config-schema";
 export interface CustomModelDefinitionLike extends ModelPatch {
@@ -105,7 +106,7 @@ export function buildCustomModelOverlay(
 		preferWebsockets: modelDef.preferWebsockets,
 		serviceTiers: modelDef.serviceTiers,
 		resolveHeaders: mergeCustomModelHeaders(providerHeaders, modelDef.headers, authHeader, providerApiKey),
-		compat: mergeCompat(providerCompat, modelDef.compat),
+		compat: mergeCompat(providerCompat, authoredPatchCompat(modelDef)),
 		contextPromotionTarget: modelDef.contextPromotionTarget,
 		compactionModel: modelDef.compactionModel,
 		remoteCompaction: mergeRemoteCompactionConfig(providerRemoteCompaction, modelDef.remoteCompaction),
@@ -117,13 +118,32 @@ export function buildCustomModelOverlay(
 	};
 }
 
+/**
+ * Whether `reasoning_effort` is sent, and which wire value each tier maps to,
+ * are host contracts, not model facts: the global reference may belong to
+ * another provider, so only a same-provider reference lends them, as with its
+ * thinking.
+ */
+function referenceCompatForProvider(
+	reference: Model<Api> | undefined,
+	provider: string,
+): Model<Api>["compatConfig"] | undefined {
+	const compat = reference?.compatConfig;
+	if (!compat || reference.provider === provider) return compat;
+	const lent: Record<string, unknown> = { ...compat };
+	delete lent.supportsReasoningEffort;
+	delete lent.omitReasoningEffort;
+	delete lent.reasoningEffortMap;
+	return lent as Model<Api>["compatConfig"];
+}
+
 export function finalizeCustomModel(resolvedModel: CustomModelOverlay, options: CustomModelBuildOptions): Model<Api> {
 	const reference = options.useDefaults
 		? resolveModelReference(resolvedModel.id, getBundledModelReferenceIndex())
 		: undefined;
 	const cost =
 		resolvedModel.cost ??
-		reference?.cost ??
+		costReference(resolvedModel.id, reference)?.cost ??
 		(options.useDefaults ? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } : undefined);
 	const input = resolvedModel.input ?? reference?.input ?? (options.useDefaults ? ["text"] : undefined);
 	const supportsTools = resolvedModel.supportsTools ?? reference?.supportsTools;
@@ -141,7 +161,7 @@ export function finalizeCustomModel(resolvedModel: CustomModelOverlay, options: 
 			reference,
 			resolvedModel.providerType ?? resolvedModel.provider,
 		),
-		input: input as ("text" | "image")[],
+		input: input as ("text" | "image" | "audio")[],
 		imageInputDecoder: resolvedModel.imageInputDecoder,
 		imageCountBudget: resolvedModel.imageCountBudget,
 		inlineImageByteBudget: resolvedModel.inlineImageByteBudget,
@@ -158,7 +178,10 @@ export function finalizeCustomModel(resolvedModel: CustomModelOverlay, options: 
 		omitMaxOutputTokens: resolvedModel.omitMaxOutputTokens ?? reference?.omitMaxOutputTokens,
 		preferWebsockets: resolvedModel.preferWebsockets,
 		serviceTiers: resolvedModel.serviceTiers,
-		compat: mergeCompat(reference?.compatConfig, resolvedModel.compat),
+		compat: mergeCompat(
+			referenceCompatForProvider(reference, resolvedModel.providerType ?? resolvedModel.provider),
+			resolvedModel.compat,
+		),
 		tokenizer: resolvedModel.tokenizer,
 		contextPromotionTarget: resolvedModel.contextPromotionTarget,
 		compactionModel: resolvedModel.compactionModel,

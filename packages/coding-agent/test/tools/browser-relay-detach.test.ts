@@ -12,7 +12,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
 import { DISCARDED_TABS_PROTOCOL_VERSION } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
 import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
-import { relayAuthHeaders, relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
+import { relayAuthHeaders } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import * as tabSupervisor from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
 import { getTab, releaseTab, runInTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
 import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
@@ -20,9 +20,11 @@ import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
 import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
+import { useRelayTestToken } from "./browser-relay-fixture";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
+const TOKEN = useRelayTestToken();
 const TAB_ID = 1;
 /** Chrome's refusal while another extension's frame is in the tab. */
 const FOREIGN_FRAME_REFUSAL = "Cannot access a chrome-extension:// URL of different extension";
@@ -77,7 +79,7 @@ class ChromeBackedExtension {
 	): Promise<ChromeBackedExtension> {
 		const chrome = new WebSocket(chromeWs);
 		const relay = new WebSocket(`ws://127.0.0.1:${relayPort}/ext`, {
-			headers: relayAuthHeaders(await relayToken()),
+			headers: relayAuthHeaders(TOKEN),
 		});
 		await Promise.all(
 			[chrome, relay].map(socket => {
@@ -364,7 +366,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 		// Puppeteer exposes a target's CDP id only on the private field.
 		const target = page.target() as unknown as { _targetId: string };
 		const port = await findFreeCdpPort();
-		relay = startRelayServer({ port, token: await relayToken(), group: false });
+		relay = startRelayServer({ port, token: TOKEN, group: false });
 		extension = await ChromeBackedExtension.connect(port, chromium.wsEndpoint(), target._targetId, pageUrl);
 		tool = {
 			cwd: "/tmp",

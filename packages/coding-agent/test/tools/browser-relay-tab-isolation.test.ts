@@ -13,7 +13,7 @@ import { type BrowserHandle, acquireBrowser, releaseBrowser } from "@oh-my-pi/pi
 import { unpackedExtensionId } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files";
 import { waitForRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
 import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
-import { relayCdpEndpoint, relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
+import { relayCdpEndpoint } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import type {
 	WorkerInbound,
 	WorkerInitPayload,
@@ -32,10 +32,11 @@ import { WorkerCore } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-worker";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
 import { getPuppeteerDir } from "@oh-my-pi/pi-utils";
 import puppeteer, { type Browser, type Page, type Protocol } from "puppeteer-core";
-import { type FixtureRelayExtension, prepareRelayExtension } from "./browser-relay-fixture";
+import { type FixtureRelayExtension, prepareRelayExtension, useRelayTestToken } from "./browser-relay-fixture";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
+const TOKEN = useRelayTestToken();
 const tempDirs: string[] = [];
 afterAll(async () => {
 	await Promise.all(tempDirs.map(dir => fs.rm(dir, { recursive: true, force: true })));
@@ -147,11 +148,15 @@ async function launchRelayFixture(
 	extensions: string[] = [],
 ): Promise<RelayFixture> {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-isolation-"));
+	const hello = Promise.withResolvers<void>();
 	const server = startRelayServer({
 		port: 0,
-		token: await relayToken(),
+		token: TOKEN,
 		group: false,
-		log,
+		log(message, data) {
+			if (message === "extension connected") hello.resolve();
+			log?.(message, data);
+		},
 		installRegistryFile: path.join(root, "omp", "installs.json"),
 	});
 	let install: FixtureRelayExtension;
@@ -260,7 +265,13 @@ async function launchRelayFixture(
 		await Bun.write(backgroundPath, TEST_BACKGROUND + (await Bun.file(backgroundPath).text()));
 		const { browser, inExtension } = await launchBrowser();
 		const cdpUrl = `http://127.0.0.1:${server.port}`;
-		// Finish the extension hello before the native CDP client attaches to the sentinel.
+		// The relay logs only after processing the hello; avoid polling while Chrome starts the extension.
+		const timer = setTimeout(() => hello.reject(new Error("Relay fixture extension did not connect")), 10_000);
+		try {
+			await hello.promise;
+		} finally {
+			clearTimeout(timer);
+		}
 		const outcome = await waitForRelayExtension(cdpUrl);
 		if (outcome !== "ready") throw new Error(`Relay fixture handshake failed: ${outcome}`);
 		return {
@@ -419,7 +430,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 		await withRelay(async ({ fixture }) => {
 			const source = await fixture.browser.newPage();
 			await source.goto(`${fixture.origin}/framed`);
-			const browserWSEndpoint = relayCdpEndpoint(new URL(fixture.cdpUrl).host, await relayToken());
+			const browserWSEndpoint = relayCdpEndpoint(new URL(fixture.cdpUrl).host, TOKEN);
 			const first = await puppeteer.connect({ browserWSEndpoint });
 			const second = await puppeteer.connect({ browserWSEndpoint });
 			try {
@@ -677,18 +688,24 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 				);
 				// A blocked decoy can finish on Chrome's internal error document, which still refuses debugging.
 				// Check the submitted document from the fixture before navigating away, not by retrying a refused read.
-				await page.waitForFrame(
-					() => {
-						const frames = page.mainFrame().childFrames();
-						return (
-							frames.length === 4 &&
-							frames.every(
-								frame => frame.url() === "about:srcdoc" || frame.url() === "chrome-error://chromewebdata/",
-							)
-						);
-					},
-					{ timeout: 10_000 },
-				);
+				// Poll: puppeteer's waitForFrame re-checks only on a frame attach or navigation, and the last frame to
+				// settle may bring neither.
+				const frameUrls = () =>
+					page
+						.mainFrame()
+						.childFrames()
+						.map(frame => frame.url());
+				const settledBy = Date.now() + 10_000;
+				while (
+					!(
+						frameUrls().length === 4 &&
+						frameUrls().every(url => url === "about:srcdoc" || url === "chrome-error://chromewebdata/")
+					)
+				) {
+					if (Date.now() > settledBy)
+						throw new Error(`the page's frames never settled: ${JSON.stringify(frameUrls())}`);
+					await Bun.sleep(50);
+				}
 				expect(await page.title()).toBe("Signed in");
 				expect(page.frames().filter(frame => frame.url().startsWith("chrome-extension://"))).toEqual([]);
 				await page.goto(`${fixture.origin}/second`);
@@ -752,8 +769,14 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 			const waitForDownload = async () =>
 				(await run(name, "return await tab.waitForDownload({ timeout: 10000 });", 20_000))
 					.returnValue as BrowserDownload;
-			// Clicked before any wait: the tab tracks downloads from the moment it opens.
+			// Clicked before any wait: the tab tracks downloads from the moment it opens. The download finishes before
+			// the wait starts, the way it does on a fast machine.
 			await run(name, "await tab.click('#report');", 20_000);
+			const finishedBy = Date.now() + 10_000;
+			while (((await run(name, "return (await tab.downloads()).length;")).returnValue as number) === 0) {
+				if (Date.now() > finishedBy) throw new Error("the download did not finish");
+				await Bun.sleep(20);
+			}
 			const download = await waitForDownload();
 			expect(download).toEqual({
 				path: path.join(fixture.downloads, "report.csv"),
@@ -832,12 +855,28 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 
 	it("saves a PDF a link opens in the tab as the tab's download", async () => {
 		await withRelay(async ({ fixture, open }) => {
-			const { name } = await open("pdf", { url: "/download" });
+			const { name, tab } = await open("pdf", { url: "/download" });
+			const pdfUrl = `${fixture.origin}/statement.pdf`;
 			// Chrome detaches omp as the tab opens its PDF viewer, which may fail this call.
 			const clicked = await run(name, "await tab.click('#pdf');", 20_000).then(shown, (error: unknown) =>
 				String(error),
 			);
-			expect(clicked).toContain(`${fixture.origin}/statement.pdf`);
+			expect(clicked).toContain(pdfUrl);
+			// The call can end on the PDF's response, before the viewer commits; leaving then would cancel it, and the
+			// tab would never have shown the PDF.
+			await fixture.inExtension(`(() => {
+	const { promise, resolve } = Promise.withResolvers();
+	const tabId = ${chromeTabId(tab.targetId)};
+	const settle = tab => {
+		if (tab.url !== ${JSON.stringify(pdfUrl)}) return;
+		chrome.tabs.onUpdated.removeListener(updated);
+		resolve(true);
+	};
+	const updated = (id, _change, tab) => id === tabId && settle(tab);
+	chrome.tabs.onUpdated.addListener(updated);
+	chrome.tabs.get(tabId).then(settle);
+	return promise;
+})()`);
 			await run(name, `await tab.goto(${JSON.stringify(`${fixture.origin}/download`)});`, 20_000);
 			const result = await run(name, "return await tab.waitForDownload({ timeout: 10000 });", 20_000);
 			const saved = result.returnValue as BrowserDownload;

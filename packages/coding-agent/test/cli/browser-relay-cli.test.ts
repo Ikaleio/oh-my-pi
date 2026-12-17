@@ -10,8 +10,8 @@ import { VERSION } from "@oh-my-pi/pi-utils/dirs";
 import { $ } from "bun";
 import { relayExtensionNotice } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
 import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
-import { relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import type { FromNativeHost, ToNativeHost } from "../../../browser-relay/extension/messages";
+import { useRelayTestToken } from "../tools/browser-relay-fixture";
 
 /**
  * The worker's port to omp's native host. Like the host Chrome starts, it serves the worker's `link` with omp's relay
@@ -124,12 +124,13 @@ function runExtensionWorker(script: string, port: number, manifest: object): () 
 }
 
 describe("omp browser-relay install", () => {
+	const token = useRelayTestToken();
 	let dir: TempDir;
 	let relay: RelayServer | undefined;
 	let stopWorker: (() => void) | undefined;
 
 	beforeEach(async () => {
-		dir = await TempDir.create("@omp-relay-install-");
+		dir = await TempDir.create("omp-relay-install-");
 		spyOn(console, "log").mockImplementation(() => {});
 	});
 
@@ -203,7 +204,7 @@ describe("omp browser-relay install", () => {
 		const settled = Promise.withResolvers<void>();
 		relay = startRelayServer({
 			port,
-			token: await relayToken(),
+			token,
 			group: false,
 			installRegistryFile: dir.join("installs.json"),
 			log: message => {

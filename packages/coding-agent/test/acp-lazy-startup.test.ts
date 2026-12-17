@@ -9,10 +9,6 @@ import { cfgEnabledModels } from "@oh-my-pi/pi-coding-agent/config/model-setting
 import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import {
-	cfgBashAutoBackgroundEnabled,
-	cfgBashAutoBackgroundThresholdMs,
-} from "@oh-my-pi/pi-coding-agent/exec/settings";
 import { type RunRootCommandDependencies, runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
 import { createAcpConnection } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-mode";
 import {
@@ -24,7 +20,7 @@ import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-sessi
 import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { cfgWorkspaceTrustedProjects } from "@oh-my-pi/pi-coding-agent/session/context-settings";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { cfgAsyncEnabled, cfgAsyncMaxJobs } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { cfgAsyncMaxJobs } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { type Client, ClientSideConnection, ndJsonStream, type SessionNotification } from "@oh-my-pi/pi-utils/acp";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
@@ -60,7 +56,7 @@ let startupDir: TempDir;
 let startupAuthStorage: AuthStorage;
 
 beforeAll(() => {
-	startupDir = TempDir.createSync("@omp-acp-startup-shared-");
+	startupDir = TempDir.createSync("omp-acp-startup-shared-");
 	startupAuthStorage = createInMemoryAuthStorage();
 });
 
@@ -203,7 +199,7 @@ const writeScope = (dir: string, selector: string) =>
 
 /** An ACP launch from a temp cwd whose `.omp` scope enables `launchSelector`, with runtime credentials `keys`. */
 async function acpLaunch(launchSelector: string | undefined, keys: Record<string, string>) {
-	const dirs = [TempDir.createSync("@omp-acp-launch-")];
+	const dirs = [TempDir.createSync("omp-acp-launch-")];
 	const launch = dirs[0];
 	if (launchSelector) await writeScope(launch.path(), launchSelector);
 	const settings = await Settings.loadIsolated({
@@ -220,7 +216,7 @@ async function acpLaunch(launchSelector: string | undefined, keys: Record<string
 		sessions,
 		/** A workspace dir, scoped to `selector` when given. */
 		async workspace(selector?: string): Promise<string> {
-			const dir = TempDir.createSync("@omp-acp-workspace-");
+			const dir = TempDir.createSync("omp-acp-workspace-");
 			dirs.push(dir);
 			// Workspace sessions clone the launch settings, runtime overrides included.
 			cfgWorkspaceTrustedProjects.override(
@@ -260,16 +256,10 @@ describe("ACP lazy startup", () => {
 	it("applies schema defaults for ACP background jobs", async () => {
 		const settings = Settings.isolated();
 		const observed = await observeProtocolStartup("acp", settings, () => ({
-			asyncEnabled: cfgAsyncEnabled.get(settings),
 			asyncMaxJobs: cfgAsyncMaxJobs.get(settings),
-			bashAutoBackground: cfgBashAutoBackgroundEnabled.get(settings),
-			bashAutoBackgroundThresholdMs: cfgBashAutoBackgroundThresholdMs.get(settings),
 		}));
 		expect(observed).toEqual({
-			asyncEnabled: true,
 			asyncMaxJobs: 100,
-			bashAutoBackground: true,
-			bashAutoBackgroundThresholdMs: 60000,
 		});
 	});
 
@@ -296,10 +286,7 @@ describe("ACP lazy startup", () => {
 			"todo.enabled": false,
 			"todo.reminders": false,
 			"todo.eager": "always",
-			"async.enabled": false,
 			"async.maxJobs": 7,
-			"bash.autoBackground.enabled": false,
-			"bash.autoBackground.thresholdMs": 5_000,
 		};
 		for (const mode of ["rpc", "rpc-ui", "acp"] as const) {
 			const settings = Settings.isolated(explicit);
@@ -410,6 +397,30 @@ describe("ACP lazy startup", () => {
 		expect(thinkingLevel).toBe(expected);
 	});
 
+	it("picks a workspace session's model through that workspace's model preset", async () => {
+		const chat = "openrouter/deepseek/deepseek-chat";
+		await using acp = await acpLaunch(undefined, { openrouter: "test-key" });
+		const workspace = await acp.workspace();
+		await Bun.write(
+			path.join(workspace, ".omp/config.yml"),
+			`enabledModels:\n  - ${chat}\n  - ${OPENROUTER}\nmodelRoles:\n  default: ${chat}\nmodelPreset: p\nmodelPresets:\n  p:\n    modelRoles:\n      default: ${OPENROUTER}\n`,
+		);
+		let model: Model | undefined;
+		await expect(
+			acp.run([], {
+				createAgentSession: async options => {
+					model = options?.model;
+					return acp.fake(workspace);
+				},
+				runAcpMode: async createSession => {
+					await createSession(workspace);
+					throw new Error(STOP);
+				},
+			}),
+		).rejects.toThrow(STOP);
+		expect(model && formatModelString(model)).toBe(OPENROUTER);
+	});
+
 	it("binds --api-key to the launch scope provider without a stored credential", async () => {
 		await using acp = await acpLaunch(OPENROUTER, { anthropic: "own-anthropic-key" });
 		const other = await acp.workspace("anthropic/claude-sonnet-4-5");
@@ -485,7 +496,7 @@ describe("ACP lazy startup", () => {
 	});
 
 	it("applies CLI runtime API keys after ACP lazy session creation resolves extension models", async () => {
-		using tempDir = TempDir.createSync("@omp-acp-lazy-api-key-");
+		using tempDir = TempDir.createSync("omp-acp-lazy-api-key-");
 		const cwd = tempDir.path();
 		await Bun.write(
 			path.join(cwd, "runtime-provider.ts"),

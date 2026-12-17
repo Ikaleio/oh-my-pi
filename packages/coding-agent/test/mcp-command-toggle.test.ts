@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as path from "node:path";
 import type { MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
 import type { MCPDroppedServer } from "@oh-my-pi/pi-coding-agent/mcp/transforms";
@@ -6,6 +6,7 @@ import { MCPCommandController } from "@oh-my-pi/pi-coding-agent/modes/controller
 import { getMCPConfigPath } from "@oh-my-pi/pi-utils";
 import { readMcpConfig, useMcpTestEnv, userConfigPath, writeMcpConfig } from "./helpers/halve-mcp-command";
 import { createInteractiveModeContext, createMcpManagerStub } from "./helpers/interactive-mode-context";
+import { bindTrustedProjects } from "./helpers/project-trust";
 
 function createController(builtinDrops = new Map<string, MCPDroppedServer>()) {
 	const refreshMCPTools = vi.fn(async () => {});
@@ -22,6 +23,11 @@ function createController(builtinDrops = new Map<string, MCPDroppedServer>()) {
 
 describe("/mcp enable and disable", () => {
 	const env = useMcpTestEnv();
+	let releaseTrust: () => void;
+	beforeEach(() => {
+		releaseTrust = bindTrustedProjects(env.projectDir);
+	});
+	afterEach(() => releaseTrust());
 	const writeProject = (mcpServers: Record<string, MCPServerConfig>) =>
 		writeMcpConfig(getMCPConfigPath("project", env.projectDir), { mcpServers });
 
@@ -48,7 +54,7 @@ describe("/mcp enable and disable", () => {
 		await Bun.write(codexConfig, '[mcp_servers.codex_js]\ncommand = "/opt/codex/cua_node/bin/node_repl"\n');
 		const source = { provider: "codex", providerName: "OpenAI Codex", path: codexConfig, level: "project" as const };
 		const { controller, connectServers } = createController(
-			new Map([["codex_js", { reason: "eval already runs JavaScript", source }]]),
+			new Map([["codex_js", { kind: "builtin" as const, reason: "eval already runs JavaScript", source }]]),
 		);
 
 		await controller.handle("/mcp enable codex_js");
@@ -59,5 +65,42 @@ describe("/mcp enable and disable", () => {
 			type: "stdio",
 			command: "/opt/codex/cua_node/bin/node_repl",
 		});
+	});
+
+	test("enabling a server skipped on this platform records the enable without rewriting its entry", async () => {
+		// `enabled: true` on the entry would not outrank its `platforms`, so the
+		// user allowlist carries the enable.
+		const otherPlatform = process.platform === "win32" ? "linux" : "win32";
+		await writeProject({ windbg: { type: "stdio", command: "windbg-mcp", platforms: [otherPlatform] } });
+		const source = {
+			provider: "native",
+			providerName: "OMP",
+			path: getMCPConfigPath("project", env.projectDir),
+			level: "project" as const,
+		};
+		const { controller, connectServers } = createController(
+			new Map([["windbg", { kind: "platform" as const, reason: `configured for ${otherPlatform}`, source }]]),
+		);
+
+		await controller.handle("/mcp enable windbg");
+
+		expect((await readMcpConfig(userConfigPath(env.projectDir))).enabledServers).toEqual(["windbg"]);
+		expect(
+			(await readMcpConfig(getMCPConfigPath("project", env.projectDir))).mcpServers?.windbg?.enabled,
+		).toBeUndefined();
+		expect(connectServers).toHaveBeenCalledTimes(1);
+		expect(connectServers.mock.calls[0]![0].windbg).toMatchObject({ command: "windbg-mcp" });
+	});
+
+	test("disabling a server enabled past its platforms drops the allowlist entry so the disable sticks", async () => {
+		// The allowlist entry outranks `enabled: false`; leaving it would reconnect the server next launch.
+		await writeProject({ windbg: { type: "stdio", command: "windbg-mcp", enabled: false } });
+		await writeMcpConfig(userConfigPath(env.projectDir), { enabledServers: ["windbg"] });
+		const { controller, mcpManager } = createController();
+
+		await controller.handle("/mcp disable windbg");
+
+		expect((await readMcpConfig(userConfigPath(env.projectDir))).enabledServers).toBeUndefined();
+		expect(mcpManager.disconnectServer).toHaveBeenCalledWith("windbg");
 	});
 });

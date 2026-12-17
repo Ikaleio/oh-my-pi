@@ -63,6 +63,21 @@ describe("openai-completions LiteLLM thinking_blocks", () => {
 		]);
 	});
 
+	it("keeps Claude's literal thinking tags visible and outside the signed provider block", async () => {
+		const literal = "<think>Additional.</think>Answer.";
+		const { assistant, replayed } = await replay([
+			{ thinking_blocks: thinking("Signed.", "SIG") },
+			{ content: literal },
+		]);
+		expect(assistant.content).toMatchObject([
+			{ type: "thinking", thinking: "Signed.", thinkingSignature: "SIG" },
+			{ type: "text", text: literal },
+			{ type: "toolCall", id: "call_1" },
+		]);
+		expect(replayed.content).toBe(literal);
+		expect(replayed.thinking_blocks).toEqual(thinking("Signed.", "SIG"));
+	});
+
 	it("does not replay signatures to a different model", async () => {
 		const { replayed } = await replay(
 			[

@@ -16,23 +16,31 @@ function trustProject(agentDir: string, projectDir: string): Promise<number> {
 
 describe("omp read skill resources", () => {
 	it("starts MCP only for skill URLs that a local skill does not own", async () => {
-		await withReadProject(async ({ projectDir, agentDir, read }) => {
-			await trustProject(agentDir, projectDir);
-			await writeSkill(path.join(projectDir, ".omp", "skills"), "standalone-skill");
-			const marker = path.join(projectDir, "mcp-started");
-			await writeReadMcp(projectDir, ["-e", `await Bun.write(${JSON.stringify(marker)}, "started");`]);
+		await Promise.all([
+			withReadProject(async ({ projectDir, agentDir, read }) => {
+				await trustProject(agentDir, projectDir);
+				await writeSkill(path.join(projectDir, ".omp", "skills"), "standalone-skill");
+				const marker = path.join(projectDir, "mcp-started");
+				await writeReadMcp(projectDir, ["-e", `await Bun.write(${JSON.stringify(marker)}, "started");`]);
 
-			const local = await read("skill://standalone-skill;skill://standalone-skill/SKILL.md");
-			expect(local.exitCode).toBe(0);
-			expect(local.output).toContain("# standalone-skill");
-			expect(local.error).toBe("");
-			expect(await Bun.file(marker).exists()).toBe(false);
+				const local = await read("skill://standalone-skill;skill://standalone-skill/SKILL.md");
+				expect(local.exitCode).toBe(0);
+				expect(local.output).toContain("# standalone-skill");
+				expect(local.error).toBe("");
+				expect(await Bun.file(marker).exists()).toBe(false);
+			}),
+			withReadProject(async ({ projectDir, agentDir, read }) => {
+				await trustProject(agentDir, projectDir);
+				await writeSkill(path.join(projectDir, ".omp", "skills"), "standalone-skill");
+				const marker = path.join(projectDir, "mcp-started");
+				await writeReadMcp(projectDir, ["-e", `await Bun.write(${JSON.stringify(marker)}, "started");`]);
 
-			const unknown = await read("skill://nope");
-			expect(unknown.exitCode).toBe(1);
-			expect(unknown.error).toContain("Unknown skill: nope");
-			expect(await Bun.file(marker).exists()).toBe(true);
-		});
+				const unknown = await read("skill://nope");
+				expect(unknown.exitCode).toBe(1);
+				expect(unknown.error).toContain("Unknown skill: nope");
+				expect(await Bun.file(marker).exists()).toBe(true);
+			}),
+		]);
 	}, 60_000);
 
 	it("reads extension skills configured outside .omp", async () => {

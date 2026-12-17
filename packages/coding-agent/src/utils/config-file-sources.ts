@@ -32,6 +32,13 @@ export function readConfigFile<T>(filePath: string, adapt: ConfigFileAdapter<T>)
 export interface ConfigFileSourcesOptions<T> {
 	/** Extra source emitted right after each plugin root's config files (e.g. its marketplace catalog). */
 	pluginRootSource?: (root: ClaudePluginRoot) => ConfigFileSource<T>;
+	/** Set false to exclude cwd files, project config dirs and project-scoped plugins even in trusted projects. */
+	project?: boolean;
+}
+
+/** An operator opt-in for project sources never overrides the workspace trust gate. */
+export function projectConfigAllowed(cwd: string, enabled = true): boolean {
+	return enabled && isProjectTrusted(cwd, boundSettings());
 }
 
 /** The file names a config base covers: `"lsp"` → `lsp.json`, `.lsp.json`, `lsp.yaml`, `.lsp.yaml`, `lsp.yml`, `.lsp.yml`. */
@@ -59,15 +66,16 @@ export function configFileSources<T>(
 		}
 	};
 
-	// An untrusted project's own config is not read: neither cwd `lsp.json`/`dap.json`-style files, which can name
-	// commands to launch, nor its `.omp/`.
-	const project = isProjectTrusted(cwd, boundSettings());
-	if (project) addDir(cwd);
-	for (const dir of getConfigDirPaths("", { user: false, project, cwd })) addDir(dir);
+	const project = projectConfigAllowed(cwd, options.project);
+	if (project) {
+		addDir(cwd);
+		for (const dir of getConfigDirPaths("", { user: false, project: true, cwd })) addDir(dir);
+	}
 
 	for (const dir of getConfigDirPaths("", { user: true, project: false })) addDir(dir);
 
 	for (const root of getPreloadedPluginRoots()) {
+		if (!project && root.scope === "project") continue;
 		addDir(root.path);
 		const extra = options.pluginRootSource?.(root);
 		if (extra) sources.push(extra);

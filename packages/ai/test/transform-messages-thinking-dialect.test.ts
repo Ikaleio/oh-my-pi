@@ -54,21 +54,32 @@ describe("transformMessages cross-provider thinking demotion → canonical diale
 	});
 
 	it.each([
+		"claude-opus-5-5",
 		"claude-opus-4-8",
 		"claude-haiku-4-5",
-		"claude-fable-5",
+		"claude-fable-5-2",
 		"claude-mythos-5",
 		// Bedrock cross-region inference profiles exercise dotted-prefix identity classification.
 		"us.anthropic.claude-haiku-4-5-20251001-v1:0",
 		"global.anthropic.claude-opus-4-8",
 	])("drops foreign reasoning for Claude target %s", id => {
 		const turn = geminiTurn([{ type: "thinking", thinking: REASONING, thinkingSignature: "google-sig" }, REPLY]);
+		expect(renderDemotedThinking(id, REASONING)).toBe(REASONING);
 		expect(transformedContent(turn, claude(id))).toEqual([REPLY]);
 	});
 
 	it("cuts reasoning another model wrote at the head of its text for a Claude target", () => {
 		const turn = geminiTurn([{ type: "text", text: `<think>\n${REASONING}\n</think>\n\n${REPLY.text}` }]);
 		expect(transformedContent(turn, claude())).toEqual([REPLY]);
+	});
+
+	it("drops a thinking-only foreign turn targeting Claude instead of leaving an empty assistant message", () => {
+		const turn = geminiTurn([
+			{ type: "thinking", thinking: `${REASONING}\n`, thinkingSignature: "google-sig" },
+			{ type: "thinking", thinking: " \n\t", thinkingSignature: "" },
+		]);
+		const out = transformMessages([{ role: "user", content: "weather in Paris?", timestamp: 0 }, turn], claude());
+		expect(out.some(m => m.role === "assistant")).toBe(false);
 	});
 
 	it("keeps the native thinking block for a same-provider/same-model continuation", () => {

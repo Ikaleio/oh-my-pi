@@ -11,9 +11,10 @@ import {
 	isOlderOmpVersion,
 } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
 import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
-import { relayAuthHeaders, relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
+import { relayAuthHeaders } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
+import { useRelayTestToken } from "./browser-relay-fixture";
 
-const TOKEN = await relayToken();
+const TOKEN = useRelayTestToken();
 const AUTH = relayAuthHeaders(TOKEN);
 
 const LEGACY_EXTENSION_HELLO = {

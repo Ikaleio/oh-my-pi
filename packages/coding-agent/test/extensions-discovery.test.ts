@@ -21,7 +21,7 @@ describe("extensions discovery", () => {
 	let releaseTrust: () => void;
 
 	beforeEach(() => {
-		tempDir = TempDir.createSync("@pi-ext-test-");
+		tempDir = TempDir.createSync("pi-ext-test-");
 		agentDir = getProjectAgentDir(tempDir.path());
 		extensionsDir = path.join(agentDir, "extensions");
 		fs.mkdirSync(extensionsDir, { recursive: true });

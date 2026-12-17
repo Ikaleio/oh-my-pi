@@ -8,7 +8,6 @@ import { ensureChromiumExecutable } from "@oh-my-pi/pi-coding-agent/tools/browse
 import { acquireBrowser, type BrowserKind, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
 import { waitForRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
 import { startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
-import { relayToken } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/token";
 import {
 	acquireTab,
 	getTabsMapForTest,
@@ -17,10 +16,11 @@ import {
 } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
 import puppeteer, { type Browser, type Page, type WebWorker } from "puppeteer-core";
-import { type FixtureRelayExtension, prepareRelayExtension } from "./browser-relay-fixture";
+import { type FixtureRelayExtension, prepareRelayExtension, useRelayTestToken } from "./browser-relay-fixture";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
+const TOKEN = useRelayTestToken();
 
 const session = {
 	cwd: process.cwd(),
@@ -124,7 +124,7 @@ async function withRelay(run: (fixture: RelayFixture) => Promise<void>): Promise
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-background-"));
 	const server = startRelayServer({
 		port: 0,
-		token: await relayToken(),
+		token: TOKEN,
 		group: false,
 		installRegistryFile: path.join(root, "omp", "installs.json"),
 	});

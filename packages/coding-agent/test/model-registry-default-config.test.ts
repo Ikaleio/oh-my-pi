@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import type { SimpleStreamOptions } from "@oh-my-pi/pi-ai";
+import { promptCacheRefresh } from "@oh-my-pi/pi-catalog/compat/prompt-cache-refresh";
 import type { Model } from "@oh-my-pi/pi-catalog/types";
 import { ModelRegistry, type ProviderConfigInput } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils";
 import { DEFAULT_FRAME_DATA_BYTES_BUDGET, frameDataBytesBudget } from "@oh-my-pi/snapcompact";
-import { CacheWarmer, getPromptCacheTtlMs } from "../src/session/cache-warmer";
+import { CacheWarmer, promptCacheTtlMs } from "../src/session/cache-warmer";
 import { offlineFetch, useRegistryFixture, writeProviders } from "./helpers/t-model-3";
 
 const OPUS = "us.anthropic.claude-opus-4-8";
@@ -43,13 +44,14 @@ function bedrock(promptCache?: Model["promptCache"] | null, extra: Record<string
 	} as ProviderConfigInput;
 }
 
-/** Asserts the TTLs of the model's lifetime and what a CacheWarmer schedules from it, without ever streaming. */
+/**
+ * Asserts the lifetimes the model's entries get (declared, else five minutes) and what a CacheWarmer schedules
+ * from them, without ever streaming.
+ */
 function expectWarming(model: Model): void {
-	const ttlMs = model.promptCache?.short && model.promptCache.short * 1000;
-	expect(getPromptCacheTtlMs(model, SHORT)).toBe(ttlMs);
-	expect(getPromptCacheTtlMs(model, { cacheRetention: "long" })).toBe(
-		model.promptCache?.long && model.promptCache.long * 1000,
-	);
+	const ttlMs = (model.promptCache?.short ?? 300) * 1000;
+	expect(promptCacheTtlMs(model, "short")).toBe(ttlMs);
+	expect(promptCacheTtlMs(model, "long")).toBe((model.promptCache?.long ?? 300) * 1000);
 	const stream = vi.fn(() => {
 		throw new Error("unexpected paid cache refresh in schedule-only test");
 	});
@@ -57,8 +59,8 @@ function expectWarming(model: Model): void {
 	const startedAt = Date.now();
 	warmer.start({ model, context: { messages: [] }, options: SHORT }, () => undefined);
 	try {
-		if (ttlMs === undefined) {
-			expect(warmer.status.state).toBe("inactive");
+		if (promptCacheRefresh(model) === undefined) {
+			expect(warmer.status).toMatchObject({ state: "inactive", reason: "provider has no prompt-cache refresh" });
 			vi.advanceTimersByTime(270_000);
 		} else {
 			expect(warmer.status.state).toBe("scheduled");
@@ -72,7 +74,7 @@ function expectWarming(model: Model): void {
 }
 
 describe("ModelRegistry default custom models config", () => {
-	const fx = useRegistryFixture("@model-registry-default-config-");
+	const fx = useRegistryFixture("model-registry-default-config-");
 	beforeEach(() => {
 		setAgentDir(fx.dir.path());
 	});
