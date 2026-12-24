@@ -28,6 +28,7 @@
 
 ### Fixed
 
+- An explicit `snapcompact.maxFrames` can now use more than half the model's image slots, within the model's image, byte and context limits.
 - `/autoresearch` can follow up on older reports without a surprise flag and skips invalid lead references without dropping valid assignments
 - Rebuilt Snapcompact views now honor the reading model's image byte budget after a model switch.
 - Live eval and wait cards keep their language and status with Hide Secrets enabled, and a broken tool card no longer ends the session

@@ -5245,12 +5245,18 @@ export class SessionMaintenance {
 		};
 	}
 
-	/** Limit frames by configuration, payload size and the provider's image budget. */
+	/** An explicit archive allocation replaces the default half-share, up to the provider's image limit. */
+	#snapcompactFrameLimit(model: Model | undefined): number {
+		const { settings } = this.#host;
+		if (!cfgSnapcompactMaxFrames.isConfigured(settings)) return snapcompact.providerFrameBudget(model);
+		return Math.min(cfgSnapcompactMaxFrames.get(settings), snapcompact.providerImageBudget(model));
+	}
+
+	/** Apply the payload budget to the archive's image slots. */
 	#snapcompactFrameHardCap(shape: snapcompact.Shape, model: Model | undefined = this.#model): number {
 		return Math.min(
-			cfgSnapcompactMaxFrames.get(this.#host.settings),
+			this.#snapcompactFrameLimit(model),
 			snapcompact.maxFramesForDataBudget(shape, snapcompact.frameDataBytesBudget(model)),
-			snapcompact.providerFrameBudget(model),
 		);
 	}
 
@@ -6770,7 +6776,7 @@ export class SessionMaintenance {
 	 *  its budgets. */
 	#shapedViewKey(model: Model): string {
 		const shapeSetting = cfgSnapcompactShape.get(this.#host.settings);
-		return `reader|${model.api}|${model.provider}/${model.id}|${snapcompact.readerIncludesThinking(model)}|${JSON.stringify(model.snapcompactShape ?? null)}|${shapeSetting}|${cascadeRulesRevision()}|${this.#archiveTextBudget(model)}|${snapcompact.frameDataBytesBudget(model)}|${snapcompact.providerFrameBudget(model)}`;
+		return `reader|${model.api}|${model.provider}/${model.id}|${snapcompact.readerIncludesThinking(model)}|${JSON.stringify(model.snapcompactShape ?? null)}|${shapeSetting}|${cascadeRulesRevision()}|${this.#archiveTextBudget(model)}|${snapcompact.frameDataBytesBudget(model)}|${this.#snapcompactFrameLimit(model)}`;
 	}
 
 	/**
