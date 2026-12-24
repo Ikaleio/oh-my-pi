@@ -9,7 +9,6 @@ import { LIVE_TRANSCRIPT_ENTRY_TYPE } from "./transcript/messages";
 import { titleTextFromSkillPrompt } from "./transcript/skill-title-input";
 import { diagnosticTranscriptMessage } from "./diagnostic-transcript";
 import { InternalUrlRouter } from "../internal-urls/router";
-import { splitUrlScheme } from "../internal-urls/url-scheme";
 import {
 	canReplayRemoteCompaction,
 	getAnthropicCompactionPayload,
@@ -24,7 +23,7 @@ import {
 	type ServiceTierByFamily,
 } from "@oh-my-pi/pi-ai";
 import * as snapcompact from "@oh-my-pi/snapcompact";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord, splitUrlScheme } from "@oh-my-pi/pi-utils";
 import * as prompt from "@oh-my-pi/pi-utils/prompt";
 import {
 	createBranchSummaryMessage,
@@ -182,6 +181,8 @@ export interface SessionContext {
 	thinkingLevel?: string;
 	/** Configured thinking selector (`"auto"` or a concrete level) from the latest change. */
 	configuredThinkingLevel?: string;
+	/** Whether the path records a thinking choice other than a retry-fallback hop's. */
+	hasSavedThinkingEntry?: boolean;
 	serviceTier?: ServiceTierByFamily;
 	/** Model roles: { default: "provider/modelId", small: "provider/modelId", ... } */
 	models: Record<string, string>;
@@ -413,7 +414,10 @@ function retainedDialogueBlock(
 		if (message.role === "toolResult") {
 			const replies = isRecord(message.details) ? message.details.replies : undefined;
 			const text = Array.isArray(replies)
-				? replies.filter(reply => typeof reply === "string").join("\n").trim()
+				? replies
+						.filter(reply => typeof reply === "string")
+						.join("\n")
+						.trim()
 				: "";
 			if (text) {
 				if (!keep({ index: i, role: "assistant", text })) repliesTruncated = true;
@@ -602,22 +606,23 @@ export function buildBranchContext(
 	// pre-fallback model, so the thinking level the hop applied (a chain entry's
 	// `:level` suffix) must not outlive it either. Snapshot the level in effect
 	// before the first hop; it wins unless a later change (user pick, restore,
-	// non-fallback model switch) superseded the hop's own entry.
+	// non-fallback model switch) superseded the hop's own entry. Hop entries are
+	// not saved choices: with none other recorded, the configured default applies.
 	let preFallbackThinking: { thinkingLevel: string | undefined; configured: string | undefined } | undefined;
 	let thinkingFromFallbackHop = false;
-	let hasThinkingEntry = false;
+	let hasSavedThinkingEntry = false;
 	let previous: SessionEntry | undefined;
 
 	for (const entry of path) {
 		if (entry.type === "thinking_level_change") {
 			thinkingLevel = entry.thinkingLevel ?? "off";
 			configuredThinkingLevel = entry.configured ?? entry.thinkingLevel ?? undefined;
-			hasThinkingEntry = true;
 			thinkingFromFallbackHop = previous?.type === "model_change" && previous.resolvedModelIsFallback === true;
+			if (!thinkingFromFallbackHop) hasSavedThinkingEntry = true;
 		} else if (entry.type === "model_change") {
 			if (entry.resolvedModelIsFallback !== true) {
 				preFallbackThinking = undefined;
-			} else if (!preFallbackThinking && hasThinkingEntry) {
+			} else if (!preFallbackThinking && hasSavedThinkingEntry) {
 				preFallbackThinking = { thinkingLevel, configured: configuredThinkingLevel };
 			}
 			// New format: { model: "provider/id", role?: string }
@@ -657,6 +662,9 @@ export function buildBranchContext(
 	if (preFallbackThinking && thinkingFromFallbackHop) {
 		thinkingLevel = preFallbackThinking.thinkingLevel;
 		configuredThinkingLevel = preFallbackThinking.configured;
+	} else if (!hasSavedThinkingEntry) {
+		thinkingLevel = "off";
+		configuredThinkingLevel = undefined;
 	}
 
 	if (options?.model && !options.transcript) {
@@ -743,7 +751,9 @@ export function buildBranchContext(
 			if (
 				!options?.transcript &&
 				entry.message.role === "assistant" &&
-				(entry.message.retryRecovery || isEmptyErrorTurn(entry.message))
+				(entry.message.retryRecovery ||
+					isEmptyErrorTurn(entry.message) ||
+					(entry.message.stopReason === "error" && entry.message.errorRequiresCompaction === true))
 			) {
 				return;
 			}
@@ -1180,6 +1190,7 @@ export function buildBranchContext(
 		nextCacheMissExplained: options?.transcript ? pendingReset : undefined,
 		thinkingLevel,
 		configuredThinkingLevel,
+		hasSavedThinkingEntry,
 		serviceTier,
 		models,
 		injectedTtsrRules,

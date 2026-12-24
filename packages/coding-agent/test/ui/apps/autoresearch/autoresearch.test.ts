@@ -230,8 +230,9 @@ test("a mounted sheet tracks journal changes and scrolls to the original questio
 });
 
 test("an idle branch paints nothing, but a damaged branch stays visible", () => {
-	const widget = (error?: string) =>
-		paintAppRows(() => AutoresearchWidget({ runtime: { dashboardExpanded: false, error } }), env, 60);
-	expect(widget()).toEqual([]);
-	expect(widget("Invalid autoresearch record")[0]).toContain("Invalid autoresearch record");
+	const widget = (error?: string) => AutoresearchWidget({ runtime: { dashboardExpanded: false, error } });
+	expect(widget()).toBeNull();
+	expect(paintAppRows(() => widget("Invalid autoresearch record"), env, 60)[0]).toContain(
+		"Invalid autoresearch record",
+	);
 });

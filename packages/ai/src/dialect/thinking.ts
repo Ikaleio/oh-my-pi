@@ -1,4 +1,5 @@
 import { FencedThinkingScanner } from "./fenced-thinking";
+import { literalOpeners } from "./markup";
 import type { InbandScanEvent, InbandScanner } from "./types";
 
 type Tag = {
@@ -70,6 +71,8 @@ function buildTagSet(tags: readonly Tag[]): TagSet {
 
 const ALL_TAGS = buildTagSet(TAGS);
 const FENCE_TAGS = buildTagSet(TAGS.filter(tag => tag.fenced));
+export const THINKING_MARKUP = literalOpeners(ALL_TAGS.impliedOpenDelimiters);
+export const FENCED_THINKING_MARKUP = literalOpeners(FENCE_TAGS.impliedOpenDelimiters);
 
 export interface ThinkingInbandScannerOptions {
 	/**

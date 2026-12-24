@@ -1143,7 +1143,6 @@ export function getStatsDbPath(): string {
 	return dirs.rootSubdir("stats.db", "data");
 }
 
-
 /** Get the security-analysis state directory (~/.omp/security). */
 export function getSecurityDir(): string {
 	return dirs.rootSubdir("security", "state");
@@ -1166,6 +1165,11 @@ export function getAgentDbPath(agentDir?: string): string {
 /** Get the last-seen-changelog-version marker file (~/.omp/agent/last-changelog-version). */
 export function getLastChangelogVersionPath(agentDir?: string): string {
 	return dirs.agentSubdir(agentDir, "last-changelog-version", "state");
+}
+
+/** Get the acknowledged-changed-defaults state file (~/.omp/agent/seen-defaults.json). */
+export function getSeenDefaultsPath(agentDir?: string): string {
+	return dirs.agentSubdir(agentDir, "seen-defaults.json", "state");
 }
 
 /**
@@ -1208,6 +1212,11 @@ export function getModelDbPath(agentDir?: string): string {
  */
 export function getAgentCacheDir(agentDir?: string): string {
 	return dirs.agentSubdir(agentDir, "cache", "cache");
+}
+
+/** Get the models catalog copy kept between sessions (~/.omp/agent/cache/models-catalog.bin; XDG default: $XDG_CACHE_HOME/omp/cache/models-catalog.bin). */
+export function getModelCatalogCachePath(agentDir?: string): string {
+	return path.join(getAgentCacheDir(agentDir), "models-catalog.bin");
 }
 
 /** Get the tiny title model cache directory (~/.omp/agent/cache/tiny-models; XDG default: $XDG_CACHE_HOME/omp/cache/tiny-models). */

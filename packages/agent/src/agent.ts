@@ -13,6 +13,7 @@ import {
 	type ImageContent,
 	type Message,
 	type Model,
+	type ModelDoses,
 	type ProviderSessionState,
 	type ServiceTier,
 	type SimpleStreamOptions,
@@ -258,6 +259,8 @@ export interface AgentOptions extends AgentToolCallingOptions {
 	minP?: number;
 	presencePenalty?: number;
 	repetitionPenalty?: number;
+	/** MLP neurons to dose, sent only while `modelId` is the current model. */
+	doses?: ModelDoses;
 	serviceTier?: ServiceTier;
 	/**
 	 * Per-call effective service-tier resolver. When set, it authoritatively
@@ -292,6 +295,8 @@ export interface AgentOptions extends AgentToolCallingOptions {
 	 * Authoritative when set (like {@link serviceTierResolver}): replaces {@link dialect}.
 	 */
 	dialectResolver?: (model: Model) => Dialect | undefined;
+	/** Whether text the model writes may become a tool call: healed text calls and in-band dialects. Off unless `true`; dangerous on, as injected text can become a call. */
+	textToolCalls?: boolean | ((model: Model) => boolean);
 	/**
 	 * When owned tool calling is active and the model fabricates a tool result
 	 * mid-turn: `true` (default) aborts the provider request immediately; `false`
@@ -471,6 +476,7 @@ export class Agent {
 	#temperature?: number;
 	#topP?: number;
 	#topK?: number;
+	#doses?: ModelDoses;
 	#minP?: number;
 	#presencePenalty?: number;
 	#repetitionPenalty?: number;
@@ -511,6 +517,8 @@ export class Agent {
 	#wireTools?: WireTools;
 	#dialect?: Dialect;
 	#dialectResolver?: (model: Model) => Dialect | undefined;
+	/** Whether text the model writes may become a tool call (`StreamOptions.textToolCalls`); applies from the next request. */
+	textToolCalls: boolean | ((model: Model) => boolean);
 	#abortOnFabricatedToolResult?: boolean;
 	#getToolChoice?: () => ToolChoiceDirective | undefined;
 	#onToolChoiceUnavailable?: () => void;
@@ -608,6 +616,7 @@ export class Agent {
 		this.#temperature = opts.temperature;
 		this.#topP = opts.topP;
 		this.#topK = opts.topK;
+		this.#doses = opts.doses;
 		this.#minP = opts.minP;
 		this.#presencePenalty = opts.presencePenalty;
 		this.#repetitionPenalty = opts.repetitionPenalty;
@@ -646,6 +655,7 @@ export class Agent {
 		this.#pruneToolDescriptions = opts.pruneToolDescriptions === true;
 		this.#dialect = opts.dialect;
 		this.#dialectResolver = opts.dialectResolver;
+		this.textToolCalls = opts.textToolCalls ?? false;
 		this.#abortOnFabricatedToolResult = opts.abortOnFabricatedToolResult;
 		this.#getToolChoice = opts.getToolChoice;
 		this.#onToolChoiceUnavailable = opts.onToolChoiceUnavailable;
@@ -708,6 +718,23 @@ export class Agent {
 		if (wire) return wire.dialect ? [] : [...wire.tools];
 		if (this.#ownedDialect(model)) return [];
 		return normalizeTools(this.#toolsForModel(model), this.#toolOptions()) ?? [];
+	}
+
+	/**
+	 * Active definitions for context accounting, including tools described in an in-band dialect.
+	 * Unlike {@link liveWireTools}, omit standby tools and reuse the current model's pinned definitions.
+	 */
+	contextTools(): readonly Tool[] | undefined {
+		const model = this.#state.model;
+		if (!model) return undefined;
+		const wire = this.#wireToolsFor(model);
+		if (wire) return wire.tools;
+		try {
+			return normalizeTools(this.#toolsForModel(model), this.#toolOptions(this.#ownedDialect(model))) ?? [];
+		} catch {
+			// Let the context viewer inspect individual tools when a schema cannot be serialized.
+			return undefined;
+		}
 	}
 
 	/** The committed tool head requests send, if one is pinned; see {@link commitWireTools}. */
@@ -957,6 +984,15 @@ export class Agent {
 		this.#topK = value;
 	}
 
+	/** The neurons to dose and the model they belong to. */
+	get doses(): ModelDoses | undefined {
+		return this.#doses;
+	}
+
+	set doses(value: ModelDoses | undefined) {
+		this.#doses = value;
+	}
+
 	get minP(): number | undefined {
 		return this.#minP;
 	}
@@ -1028,6 +1064,17 @@ export class Agent {
 	}
 
 	#ownedDialect(model: Model): Dialect | undefined {
+		// An in-band dialect turns the model's text into calls: only with text tool calls allowed.
+		return this.allowsTextToolCalls(model) ? this.configuredDialect(model) : undefined;
+	}
+
+	/** Whether a call `model` writes as text runs. */
+	allowsTextToolCalls(model: Model): boolean {
+		return typeof this.textToolCalls === "function" ? this.textToolCalls(model) : this.textToolCalls;
+	}
+
+	/** The in-band dialect set for `model`, in use only while {@link textToolCalls} is on. */
+	configuredDialect(model: Model): Dialect | undefined {
 		return (
 			(this.#dialectResolver ? this.#dialectResolver(model) : this.#dialect) ??
 			resolveOwnedDialectFromEnv(Bun.env.PI_DIALECT)
@@ -1141,11 +1188,13 @@ export class Agent {
 			minP: this.#minP,
 			presencePenalty: this.#presencePenalty,
 			repetitionPenalty: this.#repetitionPenalty,
+			doses: this.#doses?.modelId === this.#state.model?.id ? this.#doses?.neurons : undefined,
 			hideThinkingSummary: this.#hideThinkingSummary,
 			providerSessionState: this.#providerSessionState,
 			thinkingBudgets: this.#thinkingBudgets,
 			maxRetryDelayMs: this.#maxRetryDelayMs,
 			kimiApiFormat: this.#kimiApiFormat,
+			textToolCalls: this.state.model !== undefined && this.allowsTextToolCalls(this.state.model),
 		};
 	}
 
@@ -1160,11 +1209,15 @@ export class Agent {
 	 * `systemPrompt` defaults to the live agent prompt so the side request hits the
 	 * same cached prefix as the main loop. A caller that must pin a different prompt
 	 * passes it explicitly, and gives up that prefix.
+	 *
+	 * `targetModel` is the model the request goes to when that is not the active one, as when compaction runs on its own
+	 * model: the provider transform then fits media to that model's limits.
 	 */
 	async buildSideRequestContext(
 		llmMessages: Message[],
 		systemPrompt: string[] = this.#state.systemPrompt,
 		signal?: AbortSignal,
+		targetModel?: Model,
 	): Promise<Context> {
 		const model = this.#state.model;
 		if (!model) throw new Error("No active model on agent");
@@ -1173,12 +1226,15 @@ export class Agent {
 		const wire = this.#wireToolsFor(model);
 		const ownedDialect = wire ? wire.dialect : this.#ownedDialect(model);
 		const toolOptions = this.#toolOptions(ownedDialect);
-		const tools = ownedDialect
+		// Like the main loop: no native tools for a model whose only way to call them is an in-band dialect.
+		const withoutNativeTools =
+			ownedDialect !== undefined || (model.supportsTools === false && this.configuredDialect(model) !== undefined);
+		const tools = withoutNativeTools
 			? []
 			: wire
 				? [...wire.tools]
 				: (normalizeTools(this.#toolsForModel(model), toolOptions) ?? []);
-		const standby = ownedDialect
+		const standby = withoutNativeTools
 			? undefined
 			: wire
 				? [...wire.standby]
@@ -1187,7 +1243,9 @@ export class Agent {
 		// Side requests reuse the main loop's sent definitions without recording their own; attached before the
 		// transform too, so a request-size clamp in it measures them.
 		context = this.#sentToolDefinitions.withInactiveTools(context, standby);
-		if (this.#transformProviderContext) context = await this.#transformProviderContext(context, model, signal);
+		if (this.#transformProviderContext) {
+			context = await this.#transformProviderContext(context, targetModel ?? model, signal);
+		}
 		context = this.#sentToolDefinitions.withInactiveTools(context, context.inactiveTools);
 		return context;
 	}
@@ -1519,8 +1577,13 @@ export class Agent {
 		this.#state.systemPrompt = typeof v === "string" ? [v] : v;
 	}
 
-	setModel(model: Model) {
-		// Sessions may start with no model selected (`initialState.model: undefined`).
+	requireModel(): Model {
+		const model = this.#state.model;
+		if (!model) throw new Error("No model configured");
+		return model;
+	}
+
+	setModel(model: Model | undefined) {
 		const resolved = this.#modelResolver && model ? this.#modelResolver(model) : model;
 		this.#state.model = resolved;
 		this.#syncTokenizer(resolved);
@@ -2006,8 +2069,7 @@ export class Agent {
 			throw new AgentBusyError();
 		}
 
-		const model = this.#state.model;
-		if (!model) throw new Error("No model configured");
+		const model = this.requireModel();
 
 		let msgs: AgentMessage[];
 		let promptOptions: AgentPromptOptions | undefined;
@@ -2152,8 +2214,7 @@ export class Agent {
 		continuationSignal?: AbortSignal,
 		runStateClaimed = false,
 	) {
-		const model = this.#state.model;
-		if (!model) throw new Error("No model configured");
+		const model = this.requireModel();
 
 		let skipInitialSteeringPoll = options?.skipInitialSteeringPoll === true;
 		if (!runStateClaimed) {
@@ -2287,6 +2348,7 @@ export class Agent {
 		let requestWire: { wire: WireTools | undefined } | undefined;
 		let firstRequestEffort = options?.firstRequestEffort;
 		const retryTail = firstRequestEffort ? lastContextMessage(this.#state.messages) : undefined;
+		const agent = this;
 		const config: AgentLoopConfig = {
 			...this.conversationStreamOptions(),
 			model,
@@ -2296,7 +2358,11 @@ export class Agent {
 			detachSignal: detachController.signal,
 			sessionId: this.#sessionId,
 			deadline: this.#deadline,
-			promptCacheKey: this.#promptCacheKey,
+			// Read at each model call: a host that commits a model switch in a before-model-call hook
+			// drops a key the switched request no longer shares before that request goes out.
+			get promptCacheKey() {
+				return agent.#promptCacheKey;
+			},
 			metadata: this.#metadataResolver ? undefined : this.#metadata,
 			metadataResolver: this.#metadataResolver,
 			preferWebsockets: this.#preferWebsockets,
@@ -2364,11 +2430,12 @@ export class Agent {
 			},
 			dialect: this.#dialect,
 			getDialect: this.#dialectResolver,
+			getTextToolCalls: requested => this.allowsTextToolCalls(requested),
 			abortOnFabricatedToolResult: this.#abortOnFabricatedToolResult,
 			beforeToolCall: this.beforeToolCall ? (ctx, signal) => this.beforeToolCall?.(ctx, signal) : undefined,
 			afterToolCall: this.afterToolCall ? (ctx, signal) => this.afterToolCall?.(ctx, signal) : undefined,
 			transformAssistantMessage: this.transformAssistantMessage
-				? (message, signal) => this.transformAssistantMessage?.(message, signal)
+				? (message, signal, request) => this.transformAssistantMessage?.(message, signal, request)
 				: undefined,
 			transformAssistantMessagePreservesToolCalls: this.transformAssistantMessagePreservesToolCalls,
 			onAssistantMessageEvent: this.#onAssistantMessageEvent,
