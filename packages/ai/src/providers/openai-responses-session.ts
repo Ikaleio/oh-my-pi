@@ -16,8 +16,9 @@ import type { OpenAICursorRole, OpenAIWireTransport } from "./openai-wire-prefix
 const IDLE_REUSE_MS = 30_000;
 /** Consecutive definite anchor rejections before a logical session stops sending continuation anchors (matches HTTP). */
 const STALE_ANCHOR_LIMIT = 3;
-/** Consecutive pre-send network failures before a logical session sticks to HTTP/SSE. */
+/** Consecutive pre-send network failures before a logical session cools down on HTTP/SSE. */
 const CONNECT_FAILURE_LIMIT = 2;
+const WEBSOCKET_COOLDOWN_MS = 5 * 60_000;
 
 export interface ResponsesTransportScope {
 	url: string;
@@ -196,7 +197,7 @@ interface SessionConnection {
 
 interface TransportSession {
 	sessionId: string;
-	sseOnly: boolean;
+	sseOnlyUntil?: number;
 	/** Last transport encoding observed on the main cursor for this lineage scope. */
 	activeTransport?: OpenAIWireTransport;
 	/** Frozen cache-defining root recorded by the last main turn on this lineage scope. */
@@ -208,6 +209,17 @@ interface TransportSession {
 	connection?: SessionConnection;
 }
 
+function newTransportSession(sessionId: string, previous?: TransportSession): TransportSession {
+	return {
+		sessionId,
+		activeLeases: 0,
+		connectFailures: 0,
+		liveRoot: previous?.liveRoot,
+		staleAnchors: previous?.staleAnchors ?? 0,
+		chainDisabled: previous?.chainDisabled ?? false,
+	};
+}
+
 export interface StandardResponsesWebSocketLease {
 	session: StandardResponsesWebSocketSession;
 	/** Whether repeated anchor rejections disabled continuation for this logical session. */
@@ -216,14 +228,14 @@ export interface StandardResponsesWebSocketLease {
 	markSseOnly(): void;
 	/** Record the transport encoding (and optional frozen root) on this lease's logical entry without resurrecting released entries. */
 	recordActiveTransport(transport: OpenAIWireTransport, liveRoot?: Readonly<Record<string, unknown>>): void;
-	/** Count a pre-send network failure; returns true once consecutive failures made SSE sticky. */
+	/** Count a pre-send network failure; returns true once consecutive failures trigger cooldown. */
 	recordConnectFailure(): boolean;
 	/** Count an accepted (resets) or definitely stale (increments) continuation anchor. */
 	recordChainResult(accepted: boolean): void;
 	release(): void;
 }
 
-/** The existing session pool owns both sticky transport choice and optional physical connection. */
+/** The session pool owns both transport cooldown and optional physical connection. */
 export class OpenAIResponsesTransportSessions {
 	#sessions = new Map<string, TransportSession>();
 	#active = new Set<SessionConnection>();
@@ -232,15 +244,25 @@ export class OpenAIResponsesTransportSessions {
 		return scope.sessionId ? `${scope.url}\u0000${scope.modelId}\u0000${scope.sessionId}` : undefined;
 	}
 
+	#lookup(key: string | undefined): TransportSession | undefined {
+		if (key === undefined) return undefined;
+		const entry = this.#sessions.get(key);
+		if (entry?.sseOnlyUntil === undefined || Date.now() < entry.sseOnlyUntil) return entry;
+		// Compaction must not inherit the expired SSE choice. A fresh entry also fences
+		// off late failures from leases acquired before the cooldown.
+		const next = newTransportSession(entry.sessionId, entry);
+		this.#sessions.set(key, next);
+		return next;
+	}
+
+	/** Whether this scope is still cooling down after a WebSocket failure. */
 	isSseOnly(scope: ResponsesTransportScope): boolean {
-		const key = this.#key(scope);
-		return key !== undefined && this.#sessions.get(key)?.sseOnly === true;
+		return this.#lookup(this.#key(scope))?.sseOnlyUntil !== undefined;
 	}
 
 	/** Return the transport encoding last used by the main cursor on this lineage scope, if recorded. */
 	getActiveTransport(scope: ResponsesTransportScope): OpenAIWireTransport | undefined {
-		const key = this.#key(scope);
-		return key !== undefined ? this.#sessions.get(key)?.activeTransport : undefined;
+		return this.#lookup(this.#key(scope))?.activeTransport;
 	}
 
 	/** Frozen cache-defining root recorded by the last main turn on this lineage scope, if any. */
@@ -259,14 +281,7 @@ export class OpenAIResponsesTransportSessions {
 		if (!key) return;
 		let entry = this.#sessions.get(key);
 		if (!entry) {
-			entry = {
-				sessionId: scope.sessionId!,
-				sseOnly: false,
-				activeLeases: 0,
-				connectFailures: 0,
-				staleAnchors: 0,
-				chainDisabled: false,
-			};
+			entry = newTransportSession(scope.sessionId!);
 			this.#sessions.set(key, entry);
 		}
 		entry.activeTransport = transport;
@@ -275,9 +290,10 @@ export class OpenAIResponsesTransportSessions {
 
 	#discardUnused(key: string, entry: TransportSession): void {
 		if (
-			!entry.sseOnly &&
+			entry.sseOnlyUntil === undefined &&
 			!entry.chainDisabled &&
 			entry.activeTransport === undefined &&
+			entry.liveRoot === undefined &&
 			entry.connectFailures === 0 &&
 			entry.staleAnchors === 0 &&
 			entry.activeLeases === 0 &&
@@ -297,16 +313,9 @@ export class OpenAIResponsesTransportSessions {
 		role: OpenAICursorRole;
 	}): StandardResponsesWebSocketLease {
 		const key = this.#key(args.scope);
-		let entry = key ? this.#sessions.get(key) : undefined;
+		let entry = this.#lookup(key);
 		if (key && !entry) {
-			entry = {
-				sessionId: args.scope.sessionId!,
-				sseOnly: false,
-				activeLeases: 0,
-				connectFailures: 0,
-				staleAnchors: 0,
-				chainDisabled: false,
-			};
+			entry = newTransportSession(args.scope.sessionId!);
 			this.#sessions.set(key, entry);
 		}
 		const isMain = args.role === "main";
@@ -318,13 +327,13 @@ export class OpenAIResponsesTransportSessions {
 			const sameHeaders =
 				names.length === Object.keys(previousHeaders).length &&
 				names.every(name => args.headers[name] === previousHeaders[name]);
-			if (!cached.session.reusable || !sameHeaders || entry?.sseOnly) {
+			if (!cached.session.reusable || !sameHeaders || entry?.sseOnlyUntil !== undefined) {
 				cached.session.close();
 				entry!.connection = undefined;
 				cached = undefined;
 			}
 		}
-		const retained = isMain && entry !== undefined && !entry.sseOnly && !cached?.busy;
+		const retained = isMain && entry !== undefined && entry.sseOnlyUntil === undefined && !cached?.busy;
 		const leased =
 			cached && retained
 				? cached
@@ -348,7 +357,7 @@ export class OpenAIResponsesTransportSessions {
 		const markSseOnly = (): void => {
 			const owned = current();
 			if (!owned) return;
-			owned.sseOnly = true;
+			owned.sseOnlyUntil = Date.now() + WEBSOCKET_COOLDOWN_MS;
 			owned.activeTransport = "sse";
 			const idle = owned.connection;
 			if (idle && !idle.busy) {
@@ -401,7 +410,7 @@ export class OpenAIResponsesTransportSessions {
 					key &&
 					this.#sessions.get(key) === entry &&
 					entry?.connection === leased &&
-					!entry.sseOnly &&
+					entry.sseOnlyUntil === undefined &&
 					leased.session.reusable
 				) {
 					leased.timer = setTimeout(() => {

@@ -2429,9 +2429,9 @@ export function getOpenAIResponsesLivePrefix(
 }
 /**
  * Open an isolated ephemeral WebSocket stream for `openai-responses` V2 compaction.
- * Returns `undefined` when WebSocket is disabled, sticky SSE-only, or fails pre-send
- * so the caller falls back to HTTP POST. Post-send transport failures mark the scope
- * SSE-only and reject without hidden HTTP replay.
+ * Returns `undefined` when WebSocket is disabled, cooling down, or fails pre-send
+ * so the caller falls back to HTTP POST. Post-send transport failures start a
+ * cooldown and reject without hidden HTTP replay.
  */
 export async function openOpenAIResponsesCompactionEventStream(
 	model: Model<"openai-responses">,
