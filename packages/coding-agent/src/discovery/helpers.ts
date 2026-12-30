@@ -10,6 +10,7 @@ import {
 	getPluginsDir,
 	getProjectDir,
 	isEnoent,
+	isProjectTrusted as projectInputsEnabled,
 	logger,
 	normalizePathForComparison,
 	parseFrontmatter,
@@ -450,6 +451,7 @@ export async function scanSkillsFromDir(
 	const items: Skill[] = [];
 	const warnings: string[] = [];
 	const { dir, level, providerId, requireDescription = false } = options;
+	if (level === "project" && !projectInputsEnabled()) return { items, warnings };
 
 	let entries: fs.Dirent[];
 	try {
@@ -635,6 +637,7 @@ export async function loadFilesFromDir<T>(
 ): Promise<LoadResult<T>> {
 	const items: T[] = [];
 	const warnings: string[] = [];
+	if (level === "project" && !projectInputsEnabled()) return { items, warnings };
 	// Build glob pattern based on extensions and recursion
 	const { extensions, recursive = false } = options;
 
@@ -759,6 +762,7 @@ export async function loadStandaloneContextFiles(
 ): Promise<LoadResult<ContextFile>> {
 	const items: ContextFile[] = [];
 	const warnings: string[] = [];
+	if (!projectInputsEnabled()) return { items, warnings };
 	const home = path.resolve(ctx.home);
 	const cwd = path.resolve(ctx.cwd);
 	const repoRoot = ctx.repoRoot ? path.resolve(ctx.repoRoot) : null;
@@ -1046,6 +1050,7 @@ const projectWalkCache = new WeakMap<
  * (issues #1116, #23128).
  */
 export function getProjectWalkDirs(ctx: LoadContext): readonly string[] {
+	if (!projectInputsEnabled()) return [];
 	// Every provider and capability walks the same ancestors; each step realpaths, so walk once per context.
 	const cached = projectWalkCache.get(ctx);
 	if (cached && cached.cwd === ctx.cwd && cached.home === ctx.home && cached.repoRoot === ctx.repoRoot) {
@@ -1119,6 +1124,7 @@ export async function isForeignUserConfigRoot(root: string, configDirName: strin
  * uninstall, list, upgrade, discovery, and doctor. Deterministic for a given `cwd`.
  */
 export async function resolveActiveProjectRegistryPath(cwd: string): Promise<string | null> {
+	if (!projectInputsEnabled()) return null;
 	return resolveProjectRegistryPath(cwd, getProjectDiscoveryCeilings());
 }
 

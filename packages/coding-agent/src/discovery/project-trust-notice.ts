@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
 	CONFIG_DIR_NAME,
+	isProjectTrusted as projectInputsEnabled,
 	MAIN_CONFIG_FILENAMES,
 	normalizePathForComparison,
 	pathIsWithinLexical,
@@ -39,7 +40,8 @@ async function findProjectConfigDir(ctx: LoadContext): Promise<string | undefine
  * that trusts it; `undefined` when the project is trusted or has nothing to skip.
  */
 export async function describeSkippedProjectConfig(cwd: string, settings: Settings): Promise<string | undefined> {
-	if (isProjectTrusted(cwd, settings)) return undefined;
+	// Explicit distrust forbids probing the checkout and can't be lifted by editing the allowlist.
+	if (!projectInputsEnabled() || isProjectTrusted(cwd, settings)) return undefined;
 	const repoRoot = await findRepoRoot(cwd);
 	const home = os.homedir();
 	// Probe as if trusted to name what the gate kept out; nothing here reaches the session.

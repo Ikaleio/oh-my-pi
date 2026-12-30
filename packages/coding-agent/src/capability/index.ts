@@ -8,7 +8,7 @@
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import { getProjectDir, logger } from "@oh-my-pi/pi-utils";
+import { getProjectDir, isProjectTrusted as projectInputsEnabled, logger } from "@oh-my-pi/pi-utils";
 
 import type { Settings } from "../config/settings";
 import { clearCache as clearFsCache, findRepoRoot, cacheStats as fsCacheStats, invalidate as invalidateFs } from "./fs";
@@ -189,7 +189,8 @@ async function loadImpl<T>(
 	const disabledExtensionIds = new Set<string>(
 		options.disabledExtensions ?? (settings ? cfgDisabledExtensions.get(settings) : undefined) ?? [],
 	);
-	const untrustedProjectDrop = capability.requiresProjectTrust === true && ctx.projectTrusted !== true;
+	// The process flag excludes all project items, not just capabilities that require the allowlist.
+	const dropProject = !projectInputsEnabled() || (capability.requiresProjectTrust === true && !ctx.projectTrusted);
 
 	const results = await Promise.all(
 		providers.map(async provider => {
@@ -228,7 +229,7 @@ async function loadImpl<T>(
 				allWarnings.push(`[${provider.displayName}] Item missing _source metadata, skipping`);
 				continue;
 			}
-			if (untrustedProjectDrop && itemWithSource._source.level === "project") continue;
+			if (dropProject && itemWithSource._source.level === "project") continue;
 
 			const extensionId = capability.toExtensionId?.(itemWithSource);
 			const isDisabled =
@@ -377,7 +378,10 @@ export async function loadCapability<T>(
 	const cwd = options.cwd ?? getProjectDir();
 	const home = os.homedir();
 	const repoRoot = await findRepoRoot(cwd);
-	const projectTrusted = options.projectTrusted ?? isProjectTrusted(cwd, boundSettings());
+	const projectTrusted =
+		options.projectTrusted === undefined
+			? isProjectTrusted(cwd, boundSettings())
+			: options.projectTrusted && projectInputsEnabled();
 	const ctx: LoadContext = { cwd, home, repoRoot, projectTrusted };
 	if (options.agentDir !== undefined) ctx.agentDir = options.agentDir;
 	if (options.extensionRoots !== undefined) ctx.extensionRoots = options.extensionRoots;

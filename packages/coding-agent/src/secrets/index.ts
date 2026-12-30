@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getSecretPlaceholderKeyPath, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { getSecretPlaceholderKeyPath, isEnoent, isProjectTrusted, logger } from "@oh-my-pi/pi-utils";
 import { YAML } from "bun";
 import { type NamedSecretEntry, type SecretEntry, SecretObfuscator } from "./obfuscator";
 import { CONNECTION_URL_PASSWORD_RE, CREDENTIAL_PATTERNS, SECRET_ENV_PATTERNS } from "./patterns";
@@ -174,7 +174,8 @@ export async function loadSecrets(cwd: string, agentDir: string, projectTrusted:
 	const globalPath = path.join(agentDir, "secrets.yml");
 
 	const globalEntries = await loadSecretsFile(globalPath);
-	const projectEntries = projectTrusted ? await loadSecretsFile(path.join(cwd, ".omp", "secrets.yml")) : [];
+	const projectEntries =
+		projectTrusted && isProjectTrusted() ? await loadSecretsFile(path.join(cwd, ".omp", "secrets.yml")) : [];
 
 	if (globalEntries.length === 0) return projectEntries;
 	if (projectEntries.length === 0) return globalEntries;

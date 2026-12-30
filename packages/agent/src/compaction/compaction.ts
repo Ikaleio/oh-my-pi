@@ -1060,6 +1060,7 @@ export async function generateSummary(
 			inputBudget = carriedTokens + Math.max(minSummaryInputTokens(model), Math.floor(sent / 2));
 			continue;
 		}
+		if (!carriedSummary.trim()) throw new Error("Summarization failed: empty summary");
 		start = end;
 	} while (start < llmMessages.length);
 	return carriedSummary ?? "";
@@ -1367,6 +1368,8 @@ async function generateShortSummary(
 	signal?: AbortSignal,
 	options?: SummaryOptions,
 ): Promise<string | undefined> {
+	// Cancellation ends before any request: no short summary starts on an aborted signal.
+	if (signal?.aborted) throw new AIError.AbortError("Short summary aborted", { cause: signal?.reason });
 	const maxTokens = Math.min(512, Math.floor(0.2 * reserveTokens));
 	const llmMessages = (options?.convertToLlm ?? defaultConvertToLlm)(recentMessages);
 	const conversationText = serializeConversationForSummary(
@@ -2188,7 +2191,13 @@ export async function compact(
 				const responsesLite = liveCodex?.responsesLite ?? compactionUsesResponsesLite(model);
 				const codexBody = await buildTransformedCodexRequestBody(
 					model,
-					{ systemPrompt, messages, tools: requestTools, inactiveTools: live?.inactiveTools },
+					{
+						systemPrompt,
+						messages,
+						tools: requestTools,
+						inactiveTools: live?.inactiveTools,
+						supersededTools: live?.supersededTools,
+					},
 					{
 						reasoning: nativeCompactionEffort(model, summaryOptions),
 						forceReasoningOff:
@@ -2245,7 +2254,13 @@ export async function compact(
 			};
 			const turnBody = await buildCompactionV2TurnBody(
 				model,
-				{ systemPrompt, messages, tools: requestTools, inactiveTools: live?.inactiveTools },
+				{
+					systemPrompt,
+					messages,
+					tools: requestTools,
+					inactiveTools: live?.inactiveTools,
+					supersededTools: live?.supersededTools,
+				},
 				turnOptions,
 				summaryOptions.providerSessionState,
 			);
@@ -2751,6 +2766,8 @@ async function generateTurnPrefixSummary(
 	signal?: AbortSignal,
 	options?: SummaryOptions,
 ): Promise<string> {
+	// Cancellation ends before any request: no turn prefix starts on an aborted signal.
+	if (signal?.aborted) throw new AIError.AbortError("Turn prefix summarization aborted", { cause: signal?.reason });
 	const maxTokens = Math.min(Math.floor(0.5 * reserveTokens), MAX_SUMMARY_TOKENS); // Smaller budget for turn prefix
 
 	const llmMessages = (options?.convertToLlm ?? defaultConvertToLlm)(messages);
@@ -2770,6 +2787,9 @@ async function generateTurnPrefixSummary(
 		"compaction_turn_prefix",
 	);
 
+	if (response.stopReason === "aborted") {
+		throw new AIError.AbortError("Turn prefix summarization aborted", { cause: signal?.reason });
+	}
 	if (response.stopReason === "error") {
 		throw createSummarizationError("Turn prefix summarization failed", response);
 	}
@@ -2777,5 +2797,7 @@ async function generateTurnPrefixSummary(
 		throw new Error(incompleteOutputError("Turn prefix summarization failed"));
 	}
 
-	return joinTextContent(response.content);
+	const summary = joinTextContent(response.content);
+	if (!summary.trim()) throw new Error("Turn prefix summarization failed: empty summary");
+	return summary;
 }

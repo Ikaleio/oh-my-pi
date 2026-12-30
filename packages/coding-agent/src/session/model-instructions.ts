@@ -5,6 +5,8 @@
 import { logger, parseFrontmatter, prompt } from "@oh-my-pi/pi-utils";
 import { loadCapability } from "../capability";
 import { type ModelInstructionFile, modelInstructionCapability } from "../capability/model-instruction";
+import { isProjectTrusted } from "../config/project-trust";
+import type { Settings } from "../config/settings";
 import systemPromptTemplate from "../prompts/system/system-prompt.md" with { type: "text" };
 import { compileModelGlob, type ModelGlobTarget } from "../utils/model-patterns";
 
@@ -82,10 +84,12 @@ export function compileModelInstructions(files: readonly ModelInstructionFile[])
 export async function loadModelInstructions(
 	cwd: string,
 	agentDir: string,
+	settings: Settings,
 ): Promise<readonly CompiledModelInstruction[]> {
 	const { items, warnings } = await loadCapability<ModelInstructionFile>(modelInstructionCapability.id, {
 		cwd,
 		agentDir,
+		projectTrusted: isProjectTrusted(cwd, settings),
 	});
 	for (const warning of warnings) logger.warn("Skipped model instruction file", { warning });
 	return items.length === 0 ? NO_COMPILED : compileModelInstructions(items);

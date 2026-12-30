@@ -266,7 +266,8 @@ Every project is untrusted by default; the user lists trusted directories in `wo
 - `loadCapability()` sets `LoadContext.projectTrusted` from the settings bound to the top-level session (untrusted when none are bound); `LoadOptions.projectTrusted` overrides it for one load. `Settings` passes its own decision when it reads its project layer.
 - Untrusted, the native provider and every other reader of a project `.omp/` directory (including ancestor `.omp/` directories up to the repo root) skip it: settings, extensions, hooks, tools, commands, skills, rules, prompts, agents, system-prompt files, `.omp/AGENTS.md`, MCP, LSP/DAP, watchdog, secrets, skillshare locks, and project plugin installs/overrides.
 - Capabilities marked `requiresProjectTrust` (MCP) also drop `level: "project"` items from **every** provider, so `.mcp.json`, `.claude/.mcp.json`, Codex, OpenCode, and Cursor project MCP configs are skipped too.
-- Unchanged: user-level config, other tools' non-MCP project config (`.claude/` skills and commands, `.agents/`), and context files such as `AGENTS.md` / `CLAUDE.md`.
+- The list does not affect user-level config, other tools' non-MCP project config (`.claude/` skills and commands, `.agents/`), or context files such as `AGENTS.md` / `CLAUDE.md`.
+- [`--untrusted-project`](./settings.md#ignoring-all-project-inputs) overrides the list and any per-load `projectTrusted` option. It excludes all project-level items, including standalone instructions, and disables LSP. User-level config still applies.
 
 ### Directory admission rules
 

@@ -4189,8 +4189,16 @@ describe("compact() remote compaction", () => {
 	});
 
 	test.each(["v1", "v2"])("sends history markup defused as a normal turn sends it (%s)", async protocol => {
-		// A gateway: reasoning delimiters in replayed text are defused on its normal turns.
-		const { model, preparation } = protocolCase(protocol, {}, { baseUrl: "https://gateway.example/v1" });
+		// Use an inline-reasoning model: GPT's visible text is literal even on a gateway.
+		const { model, preparation } = protocolCase(
+			protocol,
+			{},
+			{
+				id: "deepseek-v3.2",
+				name: "DeepSeek V3.2",
+				baseUrl: "https://gateway.example/v1",
+			},
+		);
 		const raw = "file says <think>not a thought</think>";
 		const context: ai.Context = {
 			systemPrompt: ["LIVE SYSTEM"],

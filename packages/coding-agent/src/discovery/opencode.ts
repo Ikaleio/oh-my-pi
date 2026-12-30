@@ -197,6 +197,7 @@ function normalizeCommand(
 }
 
 async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> {
+	if (!ctx.projectTrusted) return { items: [] };
 	const warnings: string[] = [];
 
 	// Deep-merge each server across config layers in ascending precedence, the

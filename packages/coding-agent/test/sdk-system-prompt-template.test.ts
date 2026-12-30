@@ -145,7 +145,7 @@ describe("/reload re-reads prompt files", () => {
 		expect(session.systemPrompt.join("\n")).toContain("APPEND v1");
 		await Bun.write(kit.dir.join("project", CONFIG_DIR_NAME, "SYSTEM_TEMPLATE.md"), "TEMPLATE v2");
 		await Bun.write(appendFile, "APPEND v2");
-		expect(await session.foldHead()).toBe(true);
+		expect(await session.foldHead()).toBe("folded");
 		const text = session.systemPrompt.join("\n");
 		expect(text).toContain("TEMPLATE v2");
 		expect(text).toContain("APPEND v2");
@@ -158,9 +158,9 @@ describe("/reload re-reads prompt files", () => {
 		const session = await start({ promptFiles: { systemPromptTemplateFile: file } });
 		expect(session.systemPrompt[0]).toBe("CLI TEMPLATE v1");
 		await Bun.write(file, "CLI TEMPLATE v2");
-		expect(await session.foldHead()).toBe(true);
+		expect(await session.foldHead()).toBe("folded");
 		expect(session.systemPrompt[0]).toBe("CLI TEMPLATE v2");
-		expect(await session.foldHead()).toBe(false);
+		expect(await session.foldHead()).toBe("unchanged");
 	});
 
 	it("keeps the last loaded --system-prompt-template text when the file goes missing or empty", async () => {
@@ -170,9 +170,9 @@ describe("/reload re-reads prompt files", () => {
 		// A fresh session has no committed head yet; the first fold commits it.
 		await session.foldHead();
 		await Bun.write(file, "");
-		expect(await session.foldHead()).toBe(false);
+		expect(await session.foldHead()).toBe("unchanged");
 		await fs.rm(file);
-		expect(await session.foldHead()).toBe(false);
+		expect(await session.foldHead()).toBe("unchanged");
 		expect(session.systemPrompt[0]).toBe("CLI TEMPLATE v1");
 	});
 
@@ -187,7 +187,7 @@ describe("/reload re-reads prompt files", () => {
 				// What `/reload keep` runs: a skill refresh that proposes (and, cold, commits) the head.
 				await session.refreshSkills();
 			}),
-		).toBe(true);
+		).toBe("folded");
 		expect(session.systemPrompt.join("\n")).toContain("APPEND FROM RELOAD");
 	});
 });
@@ -249,7 +249,10 @@ describe("SDK per-model instructions", () => {
 		// Same delegation bias and inline-descriptor decision: only the instruction can rebuild.
 		expect(resolveDelegationBias(full)).toBe(resolveDelegationBias(mini));
 		await writeInstruction();
-		const session = await start({ model: mini, settings: Settings.isolated({ includeModelInPrompt: false }) });
+		const session = await start({
+			model: mini,
+			settings: Settings.isolated({ ...trustProjects(kit.dir.join("project")), includeModelInPrompt: false }),
+		});
 		expect(session.agent.state.systemPrompt[0]).not.toContain("FOUR-O NOTE");
 		await session.setModel(full);
 		expect(session.agent.state.systemPrompt[0]).toContain("FOUR-O NOTE");
@@ -260,6 +263,7 @@ describe("SDK per-model instructions", () => {
 	it("keeps the primary model's instructions on a retry fallback hop", async () => {
 		await writeInstruction();
 		const settings = Settings.isolated({
+			...trustProjects(kit.dir.join("project")),
 			"compaction.enabled": false,
 			"retry.baseDelayMs": 5,
 			"retry.fallbackChains": { default: [`${mini.provider}/${mini.id}`] },
@@ -290,7 +294,10 @@ describe("SDK per-model instructions", () => {
 			'---\nmodels: "anthropic/*"\nat: general\n---\nPRIMARY NOTE\n',
 		);
 		// The primary has no credentials here, so startup lands on the chain's fallback.
-		const settings = Settings.isolated({ "retry.fallbackChains": { default: [`${mini.provider}/${mini.id}`] } });
+		const settings = Settings.isolated({
+			...trustProjects(kit.dir.join("project")),
+			"retry.fallbackChains": { default: [`${mini.provider}/${mini.id}`] },
+		});
 		settings.setModelRole("default", "anthropic/claude-sonnet-4-5");
 		const session = await start({ model: undefined, settings });
 

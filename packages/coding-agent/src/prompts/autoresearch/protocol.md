@@ -1,3 +1,5 @@
+{{ rolePrompt }}
+
 ## Research protocol
 
 Keep the user's primary objective distinct from constraints and side benefits. Meeting a constraint does not establish the main result. Preserve explicit corrections; a suggestion is not a change of goal. Distinguish plans, direct observations and interpretation. A valid negative result matters; a failed, interrupted or missing experiment is not a negative result.

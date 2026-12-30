@@ -21,6 +21,7 @@ import {
 	cfgSnapcompactShape,
 	cfgSnapcompactSystemPrompt,
 	cfgSnapcompactToolResults,
+	configuredSnapcompactMaxFrames,
 } from "./context-settings";
 
 /** Resolve session policy before handing pure boundary arithmetic to the UI. */
@@ -60,6 +61,7 @@ export function estimateSessionSnapcompactSavings(
 			renderToolResults,
 			shape: cfgSnapcompactShape.get(session.settings),
 			models: cfgSnapcompactModels.get(session.settings),
+			maxFrames: configuredSnapcompactMaxFrames(session.settings),
 			evictionStepPercent: cfgImagesEvictionStep.get(session.settings),
 		},
 		model: session.model,

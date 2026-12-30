@@ -7,7 +7,7 @@
  * checkout, which the normal walk never reaches.
  */
 import * as path from "node:path";
-import { getAgentDir } from "@oh-my-pi/pi-utils";
+import { getAgentDir, isProjectTrusted as projectInputsEnabled } from "@oh-my-pi/pi-utils";
 import { boundSettings, registerProvider } from "../capability";
 import { type ContextFile, contextFileCapability } from "../capability/context-file";
 import { readFile } from "../capability/fs";
@@ -71,7 +71,7 @@ export async function loadCustomContextFiles(ctx: LoadContext): Promise<LoadResu
 		for (const item of loaded.items) pushFile(items, seen, item);
 	}
 
-	const origin = await worktreeOrigin(ctx.cwd, boundSettings());
+	const origin = projectInputsEnabled() ? await worktreeOrigin(ctx.cwd, boundSettings()) : undefined;
 	const primary = origin ? path.resolve(origin) : undefined;
 	const walkRoot = ctx.repoRoot ? path.resolve(ctx.repoRoot) : undefined;
 	if (primary !== undefined && primary !== walkRoot) {

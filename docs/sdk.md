@@ -80,7 +80,7 @@ If omitted, it resolves:
 - LSP integration (enabled by default)
 - `eventBus`: new `EventBus()` unless supplied
 
-Project `.omp/` inputs and project-level MCP servers load only when `cwd` is a trusted project (`workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects)). Capability discovery decides trust from the settings bound to the top-level session: `createAgentSession()` binds its `settings` unless `bindProcessState: false`. With no settings bound (for example, a discovery helper called before any session exists), every project is untrusted. Subagents inherit the parent session's trust list. `loadCapability(id, { projectTrusted })` overrides the decision for a single load, and extensions read the result through `ctx.isProjectTrusted()`.
+Project `.omp/` inputs and project-level MCP servers load only when `cwd` is a trusted project (`workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects)). Capability discovery decides trust from the settings bound to the top-level session: `createAgentSession()` binds its `settings` unless `bindProcessState: false`. With no settings bound (for example, a discovery helper called before any session exists), every project is untrusted. Subagents inherit the parent session's trust list. Extensions read the session decision through `ctx.isProjectTrusted()`. `loadCapability(id, { projectTrusted })` overrides the list for a single load, but cannot override [`--untrusted-project`](./settings.md#ignoring-all-project-inputs) or its inherited `OMP_UNTRUSTED_PROJECT=1` setting.
 
 ### Required vs optional inputs
 
@@ -414,7 +414,7 @@ For SDK consumers building orchestrators (similar to task executor flow):
 
 These are optional for normal single-agent embedding.
 
-Process-wide state that follows one settings instance — setting effects (theme, request limits, the fallback credential-redaction switch) and discovery provider toggles — is held by every top-level session on its own `settings` until it is disposed. With several live sessions the newest holder drives it, and disposing a session hands it back to the previous holder. Sessions with a nonempty `parentTaskPrefix`, a nonzero `taskDepth` or `bindProcessState: false` never take it, and never publish their skills and rules as the lists `skill://` and `rule://` read for a caller that names no session. Independently of the holder, each session's own provider requests redact credential-shaped tokens per that session's `secrets.enabled`.
+Process-wide state that follows one settings instance — setting effects (theme, request limits, the fallback credential-redaction switch) and discovery provider toggles — is held by every top-level session on its own `settings` until it is disposed. With several live sessions the newest holder drives it, and disposing a session hands it back to the previous holder. Sessions with a nonempty `parentTaskPrefix`, a nonzero `taskDepth` or `bindProcessState: false` never take it, and never publish their skills and rules as the lists `skill://` and `rule://` read for a caller that names no session. Disposing a top-level session ends every subagent in the process; with `bindProcessState: false` it ends only the subagents that session started, and theirs. Independently of the holder, each session's own provider requests redact credential-shaped tokens per that session's `secrets.enabled`.
 
 ## `createAgentSession()` return value
 

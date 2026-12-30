@@ -28,7 +28,7 @@ The native provider is the recommended format for new projects. It reads from yo
 
 Three details matter:
 
-- **Project `.omp/` files need a trusted project.** The project rows above are read only when the project is listed in `workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects). Other project context files (standalone `AGENTS.md`, `CLAUDE.md`, `.claude/`, and so on) load regardless.
+- **Project `.omp/` files need a trusted project.** The project rows above are read only when the project is listed in `workspace.trustedProjects`; see [Settings → Trusted projects](./settings.md#trusted-projects). Other project context files (standalone `AGENTS.md`, `CLAUDE.md`, `.claude/`, and so on) do not require a listing. [`--untrusted-project`](./settings.md#ignoring-all-project-inputs) skips all project context files, even in a listed directory.
 - **The nearest non-empty `.omp/` directory owns native project discovery.** Discovery starts in the current working directory and climbs toward the repository root. Once it finds a non-empty `.omp/`, it stops; native `AGENTS.md` and `RULES.md` are each read from that directory only. A missing file does not make discovery continue upward.
 - **Empty directories and files contribute nothing.** An empty `.omp/` directory is skipped during the walk. In the selected non-empty directory, an empty `AGENTS.md` or `RULES.md` contributes nothing.
 

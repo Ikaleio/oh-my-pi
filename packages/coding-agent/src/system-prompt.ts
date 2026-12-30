@@ -17,6 +17,7 @@ import {
 	hasFsCode,
 	isEnoent,
 	isInteractiveHost,
+	isProjectTrusted as projectInputsEnabled,
 	logger,
 	prompt,
 	readCgroupLimits,
@@ -990,9 +991,10 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		withDeadline("loadPersonalityOverride", personalityPromise, bundledPersonality),
 	]);
 	clearTimeout(deadlineTimer);
-	const agentsMdFiles = noContextFiles
-		? []
-		: Array.from(new Set(workspaceTree.agentsMdFiles)).sort().slice(0, AGENTS_MD_LIMIT);
+	const agentsMdFiles =
+		noContextFiles || !projectInputsEnabled()
+			? []
+			: Array.from(new Set(workspaceTree.agentsMdFiles)).sort().slice(0, AGENTS_MD_LIMIT);
 
 	if (timedOut.length > 0) {
 		logger.warn("System prompt preparation steps timed out; using minimal fallback for those steps", {

@@ -2,7 +2,7 @@ import {
 	type AgentCompactionThresholdOverride,
 	validateModelCompactionThresholds,
 } from "../config/compaction-threshold";
-import { combine, register, type SettingValueOf } from "../config/registry";
+import { combine, register, type ScopeLike, type SettingValueOf } from "../config/registry";
 import {
 	COMPACTION_METHOD_CHOICES,
 	DEFAULT_COMPACTION_METHOD_ORDER,
@@ -304,6 +304,19 @@ export const cfgCompactionHandoffTimeoutSeconds = register({
 	},
 });
 
+export const cfgCompactionSnapcompactReminder = register({
+	id: "compaction.snapcompactReminder",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "context",
+		group: "Compaction",
+		label: "Snapcompact Recovery Reminder",
+		description:
+			"After SnapCompact, remind the model that it can grep and read earlier tool calls and output at history://current/archive",
+	},
+});
+
 export const cfgCompactionRemoteStreamingV2Enabled = register({
 	id: "compaction.remoteStreamingV2Enabled",
 	type: "boolean",
@@ -477,6 +490,11 @@ export const cfgSnapcompactMaxFrames = register({
 		}
 	},
 });
+
+/** An unset limit leaves the deployment's default half-share in force, not a reservation of 80 slots. */
+export function configuredSnapcompactMaxFrames(scope: ScopeLike): number | undefined {
+	return cfgSnapcompactMaxFrames.isConfigured(scope) ? cfgSnapcompactMaxFrames.get(scope) : undefined;
+}
 
 export const cfgSnapcompactModels = register({
 	id: "snapcompact.models",

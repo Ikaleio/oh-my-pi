@@ -25,6 +25,7 @@ import {
 	getProjectDir,
 	getProjectAgentDir,
 	isEnoent,
+	isProjectTrusted as projectInputsEnabled,
 	isRecord,
 	logger,
 	MAIN_CONFIG_FILENAMES,
@@ -1687,12 +1688,14 @@ export class Settings {
 	#configWatchPaths(): Set<string> {
 		const files = [
 			...MAIN_CONFIG_FILENAMES.map(filename => path.join(this.#agentDir, filename)),
-			...this.#projectSourcePaths,
 			...this.#configFiles,
 		];
-		if (this.#projectTrusted(this.#cwd, this.#ownLayers())) {
-			const projectConfigDir = getProjectAgentDir(path.resolve(this.#cwd));
-			files.push(path.join(projectConfigDir, "config.yml"), path.join(projectConfigDir, "settings.json"));
+		if (projectInputsEnabled()) {
+			files.push(...this.#projectSourcePaths);
+			if (this.#projectTrusted(this.#cwd, this.#ownLayers())) {
+				const projectConfigDir = getProjectAgentDir(path.resolve(this.#cwd));
+				files.push(path.join(projectConfigDir, "config.yml"), path.join(projectConfigDir, "settings.json"));
+			}
 		}
 		return new Set(files.map(file => path.resolve(file)));
 	}
@@ -3145,6 +3148,16 @@ export class Settings {
 		options: { rejectNewWarnings?: boolean; cwd?: string; layers?: Omit<OwnLayers, "project"> } = {},
 	): Promise<ProjectSettingsDiscovery> {
 		const cwd = options.cwd ?? this.#cwd;
+		if (!projectInputsEnabled()) {
+			return {
+				cwd,
+				quarantineInvalid,
+				items: [],
+				nativeModelRoles: undefined,
+				fileSettings: {},
+				warningsSeen: this.#projectSettingsWarningsSeen,
+			};
+		}
 		const projectTrusted = this.#projectTrusted(cwd, options.layers ?? this.#ownLayers());
 		// Resolve once: capability discovery, fs-cache invalidation, and the
 		// warning prefix below must all derive from the same absolute scope so

@@ -5,7 +5,7 @@
  * Priority: 5 (low, project/user config discovery)
  */
 import * as path from "node:path";
-import { getSSHConfigPath, tryParseJson } from "@oh-my-pi/pi-utils";
+import { getSSHConfigPath, isProjectTrusted as projectInputsEnabled, tryParseJson } from "@oh-my-pi/pi-utils";
 import { registerProvider } from "../capability";
 import { readFile } from "../capability/fs";
 import { type SSHHost, sshCapability } from "../capability/ssh";
@@ -128,9 +128,13 @@ async function loadSshJsonFile(
 async function load(ctx: LoadContext): Promise<LoadResult<SSHHost>> {
 	const candidateSources: Array<{ path: string; level: "user" | "project" }> = [
 		{ path: getSSHConfigPath("user", ctx.cwd), level: "user" },
-		{ path: path.join(ctx.cwd, "ssh.json"), level: "project" },
-		{ path: path.join(ctx.cwd, ".ssh.json"), level: "project" },
 	];
+	if (projectInputsEnabled()) {
+		candidateSources.push(
+			{ path: path.join(ctx.cwd, "ssh.json"), level: "project" },
+			{ path: path.join(ctx.cwd, ".ssh.json"), level: "project" },
+		);
+	}
 	// An untrusted project's `.omp/ssh.json` is not read (see LoadContext.projectTrusted).
 	if (ctx.projectTrusted) candidateSources.unshift({ path: getSSHConfigPath("project", ctx.cwd), level: "project" });
 	const uniqueSources = candidateSources.filter(

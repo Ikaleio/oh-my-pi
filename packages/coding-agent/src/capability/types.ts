@@ -113,6 +113,7 @@ export interface LoadOptions<T = unknown> {
 	 * Trust decision for the project at `cwd`, forwarded to {@link LoadContext.projectTrusted}.
 	 * Default: `workspace.trustedProjects` of the bound settings (untrusted when none are bound).
 	 * `Settings` passes its own decision: it reads its project layer before it is bound.
+	 * `--untrusted-project` overrides even an explicit `true` and excludes all project-level items.
 	 */
 	projectTrusted?: boolean;
 	/** Native user config dir, forwarded to {@link LoadContext.agentDir}. Default: getAgentDir() */

@@ -1,7 +1,7 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { getAgentDir, isEnoent, logger, prompt } from "@oh-my-pi/pi-utils";
+import { getAgentDir, isEnoent, isProjectTrusted as projectInputsEnabled, logger, prompt } from "@oh-my-pi/pi-utils";
 import { boundSettings } from "../capability";
 import { isProjectTrusted } from "../config/project-trust";
 import { expandAtImports } from "../discovery/at-imports";
@@ -92,10 +92,10 @@ export async function collectConfigCandidates(
 	}
 
 	// 2. Project levels (both standalone and native config .omp/): walk up from cwd to repoRoot / home.
-	// An untrusted project's `.omp/` is not read.
+	// Only `.omp/` needs the allowlist; --untrusted-project also excludes standalone files.
 	const projectTrusted = isProjectTrusted(cwd, boundSettings());
 	let current = cwd;
-	while (true) {
+	while (projectInputsEnabled()) {
 		for (const filename of filenames) {
 			if (projectTrusted) candidates.add(path.resolve(current, ".omp", filename));
 			candidates.add(path.resolve(current, filename));

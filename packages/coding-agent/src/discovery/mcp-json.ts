@@ -175,6 +175,7 @@ async function loadMCPJsonFile(
  * MCP JSON Provider loader.
  */
 async function load(ctx: LoadContext): Promise<LoadResult<MCPServer>> {
+	if (!ctx.projectTrusted) return { items: [] };
 	const filenames = ["mcp.json", ".mcp.json"];
 	const results = await Promise.all(
 		filenames.map(filename => loadMCPJsonFile(ctx, path.join(ctx.cwd, filename), "project")),

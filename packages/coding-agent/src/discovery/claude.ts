@@ -8,7 +8,7 @@
  * Priority: 80 (tool-specific, below builtin but above shared standards)
  */
 import * as path from "node:path";
-import { hasFsCode, tryParseJson } from "@oh-my-pi/pi-utils";
+import { hasFsCode, isProjectTrusted as projectInputsEnabled, tryParseJson } from "@oh-my-pi/pi-utils";
 import { registerProvider } from "../capability";
 import { type ContextFile, contextFileCapability } from "../capability/context-file";
 import { readFile } from "../capability/fs";
@@ -41,6 +41,7 @@ function isMissingDirectoryError(error: unknown): boolean {
 // =============================================================================
 
 async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> {
+	if (!ctx.projectTrusted) return { items: [] };
 	const projectBase = path.join(ctx.cwd, CONFIG_DIR);
 	const candidates = [path.join(projectBase, ".mcp.json"), path.join(projectBase, "mcp.json")];
 	const contents = await Promise.all(candidates.map(candidate => readFile(candidate)));
@@ -79,6 +80,7 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 // =============================================================================
 
 async function loadContextFiles(ctx: LoadContext): Promise<LoadResult<ContextFile>> {
+	if (!projectInputsEnabled()) return { items: [] };
 	const items: ContextFile[] = [];
 
 	const projectBase = path.join(ctx.cwd, CONFIG_DIR);

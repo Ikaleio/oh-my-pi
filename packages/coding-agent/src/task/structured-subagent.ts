@@ -28,6 +28,7 @@ import type { Settings } from "../config/settings";
 import { isProviderEnabled } from "../capability";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import type { CustomTool } from "../extensibility/custom-tools/types";
+import { inheritableSkills } from "../extensibility/skills";
 import { sessionLocalProtocolOptions } from "../internal-urls/context";
 import { registerArtifactsDir } from "../internal-urls/registry-helpers";
 import { MCPManager } from "../mcp/manager";
@@ -383,8 +384,8 @@ export function normalizeModelSelector<T>(model: T): T | undefined {
 
 /**
  * Why a per-call `model` cannot be used before dispatch: the `task.perCallModel` gate first, so a
- * caller is never told to fix a selector it may not send, then anything but one exact
- * `provider/model-id[:level]` selector. `undefined` when there is no problem.
+ * caller is never told to fix a selector it may not send, then the syntax of one exact or bare
+ * model selector with optional `:level`. `undefined` when there is no problem.
  */
 export function invalidModelSelectorReason(
 	model: unknown,
@@ -817,11 +818,7 @@ async function refreshSkillsForAutoload(session: ToolSession, agent: AgentDefini
 }
 
 function resolveAutoloadSkills(session: ToolSession, agent: AgentDefinition) {
-	// Skills an extension hid from this session's listing stay hidden (still loadable) in the child's.
-	const hidden = session.hiddenSkillNames;
-	const skills = (session.skills ?? []).map(skill =>
-		hidden?.has(skill.name) && skill.hide !== true ? { ...skill, hide: true } : skill,
-	);
+	const skills = inheritableSkills(session.skills ?? [], session.hiddenSkillNames);
 	const autoloadSkills = agent.autoloadSkills?.length
 		? agent.autoloadSkills.map(name => skills.find(skill => skill.name === name)).filter(skill => skill !== undefined)
 		: [];
@@ -833,6 +830,7 @@ function buildExecutorOptions(
 	policy: EffectiveSubagentPolicy,
 	lease: ArtifactLease,
 	id: string,
+	perCallSelector: string | undefined,
 ): ExecutorOptions {
 	const { session } = request;
 	const { skills, autoloadSkills } = resolveAutoloadSkills(session, policy.agent);
@@ -873,9 +871,9 @@ function buildExecutorOptions(
 		journalTaskLabel: journalCompletion(session.sessionManager, { purpose: "task-label" }),
 		perCallModelGrants: policy.perCallModelGrants,
 		callerSelectedModel:
-			request.perCallModel !== undefined &&
+			perCallSelector !== undefined &&
 			policy.modelOverride?.length === 1 &&
-			policy.modelOverride[0] === request.perCallModel.trim(),
+			policy.modelOverride[0] === perCallSelector,
 		// An operator override, a per-call model or a spawn-hook reroute replaces the tag's selector and lifts the pin.
 		pinnedModel:
 			policy.taggedModel !== undefined &&
@@ -952,6 +950,7 @@ function buildExecutorOptions(
 		parentTelemetry: session.getTelemetry?.(),
 		parentAgentId: session.getAgentId?.() ?? MAIN_AGENT_ID,
 		rootSessionId: spawnRootSessionId(session),
+		ownerKey: session.getOwnerKey?.(),
 		parentSessionKey: session.getAgentSession?.()?.instanceKey,
 		parentPromptCacheKey: session.getPromptCacheKey?.(),
 		parentServiceTier: session.getServiceTierByFamily ? (session.getServiceTierByFamily() ?? null) : undefined,
@@ -1108,7 +1107,10 @@ function describeSalvagedWork(result: SingleResult): string {
  * lease or child dispatch; callers keep responsibility for their result text.
  */
 export async function runStructuredSubagent(request: StructuredSubagentRequest): Promise<StructuredSubagentResult> {
-	const policy = await applySpawnHook(request, await resolveEffectiveSubagentPolicy(request));
+	const preflight = await resolveEffectiveSubagentPolicy(request);
+	// Compare against the expanded bare id, not the raw request: its explicit :level still beats an effort hint.
+	const perCallSelector = preflight.perCallModelGrants ? preflight.modelOverride?.[0] : undefined;
+	const policy = await applySpawnHook(request, preflight);
 	const lease = await leaseArtifacts(request.session, request.invocationKind);
 	const temporaryHolds = lease.temporary ? holdTemporaryArtifacts(lease) : undefined;
 	let agentId: string | undefined;
@@ -1137,7 +1139,7 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
 		});
 		agentId = id;
 		await refreshSkillsForAutoload(request.session, policy.agent);
-		const baseOptions = buildExecutorOptions(request, policy, lease, id);
+		const baseOptions = buildExecutorOptions(request, policy, lease, id, perCallSelector);
 		baseOptions.onCleanupDeferred = completion => {
 			deferredCleanup = completion;
 		};

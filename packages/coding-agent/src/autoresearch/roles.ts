@@ -135,7 +135,7 @@ export function researchAgent(role: ResearchRole, intent: string, writes: string
 	return {
 		...agent,
 		output,
-		systemPrompt: `${agent.systemPrompt}\n\n${prompt.render(protocolTemplate, { intent, writes })}`,
+		systemPrompt: prompt.render(protocolTemplate, { rolePrompt: agent.systemPrompt, intent, writes }),
 	};
 }
 

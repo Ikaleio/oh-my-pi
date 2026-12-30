@@ -26,6 +26,7 @@ const PRIORITY = 70;
 // =============================================================================
 
 async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> {
+	if (!ctx.projectTrusted) return { items: [] };
 	const configPath = getProjectPath(ctx, "codex", "config.toml");
 	const config = await loadTomlConfig(configPath);
 
